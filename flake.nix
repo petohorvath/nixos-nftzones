@@ -12,21 +12,9 @@
       inputs = {
         flake-parts.follows = "flake-parts";
         nixpkgs.follows = "nixpkgs";
-        nix-unit.follows = "nix-unit";
-        treefmt-nix.follows = "treefmt-nix";
-      };
-    };
-    nix-unit = {
-      url = "github:nix-community/nix-unit";
-      inputs = {
-        nixpkgs.follows = "nixpkgs";
+        nix-unit.follows = "";
         treefmt-nix.follows = "";
-        nix-github-actions.follows = "";
       };
-    };
-    treefmt-nix = {
-      url = "github:numtide/treefmt-nix";
-      inputs.nixpkgs.follows = "nixpkgs";
     };
     # Downstream flakes follow `nftzones/nix-nftypes`, so keep this input
     # name.
@@ -35,8 +23,8 @@
       inputs = {
         flake-parts.follows = "flake-parts";
         nixpkgs.follows = "nixpkgs";
-        nix-unit.follows = "nix-unit";
-        treefmt-nix.follows = "treefmt-nix";
+        nix-unit.follows = "";
+        treefmt-nix.follows = "";
       };
     };
   };
@@ -57,7 +45,10 @@
 
       imports = [ flake-parts.flakeModules.partitions ];
 
-      partitions.dev.module = ./dev;
+      partitions.dev = {
+        extraInputsFlake = ./dev/_inputs;
+        module = ./dev;
+      };
 
       partitionedAttrs = {
         checks = "dev";
