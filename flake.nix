@@ -46,7 +46,7 @@
       imports = [ flake-parts.flakeModules.partitions ];
 
       partitions.dev = {
-        extraInputsFlake = ./dev/_inputs;
+        extraInputs = import ./dev/_inputs;
         module = ./dev;
       };
 
