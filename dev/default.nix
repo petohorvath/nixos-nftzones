@@ -20,7 +20,8 @@
       checks = import ./checks.nix { inherit inputs pkgs; };
       nix-unit = {
         package = pkgs.nix-unit;
-        inputs = removeAttrs inputs [ "self" ];
+        inputs = builtins.intersectAttrs (import ../flake.nix).inputs inputs;
+        allowNetwork = true;
         enableSystemAgnostic = false;
         tests = {
           unit = import ../tests/unit { inherit (inputs) nix-libnet nix-nftypes nixpkgs; };
