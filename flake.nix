@@ -8,12 +8,10 @@
       inputs.nixpkgs-lib.follows = "nixpkgs";
     };
     nix-libnet = {
-      url = "github:petohorvath/nix-libnet/v0.2.0";
+      url = "github:petohorvath/nix-libnet/v0.4.1";
       inputs = {
         flake-parts.follows = "flake-parts";
         nixpkgs.follows = "nixpkgs";
-        nix-unit.follows = "";
-        treefmt-nix.follows = "";
       };
     };
     # Downstream flakes follow `nftzones/nix-nftypes`, so keep this input
