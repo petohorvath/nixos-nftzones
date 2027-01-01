@@ -3,7 +3,7 @@
   `parent = localZone`. The localZone sentinel represents the
   firewall machine itself and is reserved for chain dispatch
   (input / output hooks); it cannot anchor a zone hierarchy.
-  Phase 4 would otherwise try to emit jumps into a slot that
+  Phase 3 would otherwise try to emit jumps into a slot that
   isn't a parent chain. The complementary case (parent
   references unknown zone) is covered by parent-refs.nix.
 */

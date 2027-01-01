@@ -71,12 +71,12 @@ let
     );
 in
 {
-  # ===== compile — runs all four phases, ctx carries every artifact =====
+  # ===== compile — runs all three phases, ctx carries every artifact =====
 
   testCompileFullCtx = {
     # The exact key set and the type of each value: a regression that
-    # dropped a key, leaked a scratch key, or set, e.g., `cells` to a
-    # list fails here. Content is exercised by the per-phase tests in
+    # dropped a key, leaked a scratch key, or changed a type fails
+    # here. Content is exercised by the per-phase tests in
     # `tests/unit/internal/<phase>.nix`.
     expr =
       builtins.mapAttrs (_: builtins.typeOf)
@@ -88,14 +88,10 @@ in
     expected = {
       # Phase 1 artifacts
       expandedGroups = "set";
-      resolvedPriorities = "set";
       zoneMembership = "set";
       # Phase 2 artifact
-      cells = "set";
-      # Phase 3 artifacts
-      groupedByChain = "set";
       dispatchTrees = "set";
-      # Phase 4 artifacts
+      # Phase 3 artifacts
       baseChains = "set";
       subChains = "set";
       userObjects = "set";

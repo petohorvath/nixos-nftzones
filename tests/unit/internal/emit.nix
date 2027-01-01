@@ -14,7 +14,7 @@ let
 
   inherit (nftypes.dsl) accept expr mangle;
   inherit (nftypes.dsl.fields) meta;
-  inherit (nftzones.internal.dispatch) dispatchAndSort;
+  inherit (nftzones.internal.dispatch) dispatchTable;
   inherit (nftzones.internal.emit)
     assembleTable
     emitTable
@@ -25,13 +25,12 @@ let
     mkSubChain
     mkSubChains
     ;
-  inherit (nftzones.internal.expand) expandTable;
   inherit (nftzones.internal.normalize) normalizeTable;
 
   inherit (helpers) evalTable membershipFor;
 
   /*
-    Run Phase 1 → Phase 4 against an evalModules-produced table
+    Run Phase 1 → Phase 3 against an evalModules-produced table
     and return the final `ctx`. Tests inspect `ctx.output` (the
     `nftypes.dsl.table` value).
   */
@@ -39,8 +38,7 @@ let
     body:
     (lib.pipe (evalTable body) [
       normalizeTable
-      expandTable
-      dispatchAndSort
+      dispatchTable
       emitTable
     ]).ctx;
 

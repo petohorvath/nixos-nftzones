@@ -4,7 +4,7 @@
 
   Owns override precedence, per-group defaults, local-zone hook
   selection, and canonical chain naming. Phase 1 validates entry
-  placements here; Phase 3 places each expanded cell here.
+  placements here; Phase 2 places each expanded cell here.
 
   Exported:
     - `chainAttrsForEntry`      — `group → localZone → entry →
@@ -120,10 +120,10 @@ let
   /*
     Base chain name — `"<hook>-at-<priority>"` (e.g.
     `"input-at-filter"`). Used as the key in
-    `dispatch.dispatchTrees` and as the chain name Phase 4 emits in
+    `dispatch.dispatchTrees` and as the chain name Phase 3 emits in
     the nftables output. The format is a naming convention; each
     dispatch tree carries the structured `{ hook; priority; }`
-    separately so Phase 4 reads fields, not parsed strings.
+    separately so Phase 3 reads fields, not parsed strings.
 
     Priority is canonicalized via `compatibility.priorityNameOf` so int
     and symbol forms of the same value share one dispatch tree
@@ -132,7 +132,7 @@ let
     `filter = -200` canonicalizes correctly.
 
     Single source of truth for the base-chain-name format; consumers
-    that synthesize a chain placement (e.g. Phase 4's rpfilter
+    that synthesize a chain placement (e.g. Phase 3's rpfilter
     collision check) must build the same key by calling this.
   */
   baseChainNameOf =
@@ -147,8 +147,8 @@ let
     absent), so it works on cells, sub-chains, or hand-built
     attrsets alike.
 
-    Single source of truth for the sub-chain name format: Phase 3
-    keys sub-chains by it, and Phase 4 emits and jumps to those
+    Single source of truth for the sub-chain name format: Phase 2
+    keys sub-chains by it, and Phase 3 emits and jumps to those
     keys. Zone names can contain `-to-` but no uppercase, so the
     `-TO-` separator keeps every pair's name distinct from every
     other pair's and every single zone's (ADR-0011).

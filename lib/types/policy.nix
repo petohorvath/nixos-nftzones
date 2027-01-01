@@ -51,7 +51,7 @@
   rather than reused from `nftypes.types.chainPolicy` because the
   compile pipeline's `policyVerdictStmts` dispatch only knows
   `accept` / `drop`; if upstream ever broadens its policy enum
-  the local constraint keeps Phase 4 from crashing on an
+  the local constraint keeps Phase 3 from crashing on an
   unrecognized value. The pipeline turns `"accept"` into
   `{ accept = null; }` and `"drop"` into `{ drop = null; }`
   (`nftypes.dsl.<verdict>`) for the emitted tail rule.

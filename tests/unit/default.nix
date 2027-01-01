@@ -23,8 +23,6 @@ in
     compile = import ./internal/compile.nix testContext;
     dispatch = import ./internal/dispatch.nix testContext;
     emit = import ./internal/emit.nix testContext;
-    entry = import ./internal/entry.nix testContext;
-    expand = import ./internal/expand.nix testContext;
     node = import ./internal/node.nix testContext;
     normalize = {
       diagnose = import ./internal/normalize/diagnose.nix testContext;
@@ -34,7 +32,6 @@ in
       normalize-output = import ./internal/normalize/normalize-output.nix testContext;
     };
     placement = import ./internal/placement.nix testContext;
-    priority = import ./internal/priority.nix testContext;
     refs = import ./internal/refs.nix testContext;
     zone = import ./internal/zone.nix testContext;
   };

@@ -134,7 +134,7 @@ let
     after). `preDispatch` and `postDispatch` name the side of the
     child-dispatch jumps an entry runs on (ADR-0008).
 
-    Symbol → int resolution lives in `internal.priority`;
+    Symbol → int resolution lives in `internal.dispatch`;
     consumers don't need to do it themselves at type-check time.
   */
   entryPriority = lib.types.either (lib.types.enum [

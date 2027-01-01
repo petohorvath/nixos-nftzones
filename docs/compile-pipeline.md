@@ -15,17 +15,17 @@ variant, base chain, sub-chain, chain placement, entry priority vs.
 chain priority) are defined in [`GLOSSARY.md`](../GLOSSARY.md). This
 section covers only how the pipeline names things internally.
 
-A **dispatch tree** (see the glossary) is the Phase 3 value for one
+A **dispatch tree** (see the glossary) is the Phase 2 value for one
 base chain: `ctx.dispatchTrees.<baseChainName> = { hook; priority;
 roots; subChains; }`, where each sub-chain carries its own
 `preChildCells` / `postChildCells` slots and its `children`. `roots`
 and `children` hold sub-chain names. The direction-to-side mapping lives in
-`internal.zone.directionToSide`; entry priorities resolve through
-`internal.priority.resolvePriority`.
+`internal.zone.directionToSide`; entry priorities resolve inside
+`internal.dispatch`.
 
 ### Naming convention for chain identifiers
 
-The same string travels from Phase 3 (as an attrset key) through to Phase 4 (as the actual nftables chain name):
+The same string travels from Phase 2 (as an attrset key) through to Phase 3 (as the actual nftables chain name):
 
 - **`baseChainName`** = `"<hook>-at-<priority>"` (e.g. `"forward-at-filter"`). Computed by `internal.placement.baseChainNameOf`, with family-aware canonicalization of integer and symbol priorities. Used as the key in `dispatchTrees` _and_ as the base chain's name in the emitted nftables output.
 - **`subChainName`** — `"<baseChainName>__<from>-TO-<to>"`, `"<baseChainName>__<from>"` or `"<baseChainName>__<to>"` (e.g. `"forward-at-filter__lan-TO-wan"`). Computed by `internal.placement.subChainNameOf` from the base chain name and a cell's `from` / `to`. Used as the key in a dispatch tree's `subChains`, `roots` and `children` _and_ as the sub-chain's name in the emitted nftables output.
@@ -66,17 +66,15 @@ Both consume one table at a time. Multi-table consumers compose externally — e
 
 ## Pipeline phases
 
-Four phases, each a pure transformation:
+Three phases, each a pure transformation:
 
 ```
 table
   ↓ Phase 1: normalize       lower nodes, resolve wildcards, validate
 normalizedTable
-  ↓ Phase 2: expand          cartesian product per entry (entry.toCells)
-expandedTable
-  ↓ Phase 3: dispatch + sort dispatch trees, priority sort
+  ↓ Phase 2: dispatch        expand entries, resolve priorities, build dispatch trees
 dispatchTrees
-  ↓ Phase 4: emit            per-zone sets, base chains, sub-chains, rules
+  ↓ Phase 3: emit            per-zone sets, base chains, sub-chains, rules
 nftypesTable
   ↓ wrap                      (optional) ruleset envelope
 nftypesRuleset
@@ -86,7 +84,7 @@ Each phase has clear input and output shapes. Testable phase-by-phase.
 
 ## Phase 1: normalize
 
-Phase 1 lowers nodes, resolves zone membership, wildcards and priorities, and validates the table. `internal.normalize` exports two functions over an evaluated `nftzones.types.table`, and both share one private pipeline run:
+Phase 1 lowers nodes, resolves zone membership and wildcards, and validates the table. `internal.normalize` exports two functions over an evaluated `nftzones.types.table`, and both share one private pipeline run:
 
 - `diagnose table` returns every Diagnostic as data, as `{ errors; warnings; }`. It never throws or warns.
 - `normalizeTable table` is the throwing adapter the compile orchestrator calls. With errors, it throws once with all of them. With only warnings, it emits each through `lib.warn`. Otherwise it returns `{ table; ctx; }` for Phase 2.
@@ -95,13 +93,12 @@ Every compute step and validator is private, so steps can be reordered, merged o
 
 ### Output for later phases
 
-`normalizeTable` returns the input `table` untouched, and a `ctx` with exactly the three keys later phases read:
+`normalizeTable` returns the input `table` untouched, and a `ctx` with exactly the two keys later phases read:
 
-| Key                  | Holds                                                                                | Read by        |
-| -------------------- | ------------------------------------------------------------------------------------ | -------------- |
-| `zoneMembership`     | The zone interpretation from `internal.zone.resolveMembership`                       | Phases 3 and 4 |
-| `expandedGroups`     | Each entry's wildcard-expanded `from` / `to` lists, as `<group>.<entry>.<direction>` | Phase 2        |
-| `resolvedPriorities` | Each entry's priority as an integer, as `<group>.<entry>`                            | Phase 2        |
+| Key              | Holds                                                                                | Read by        |
+| ---------------- | ------------------------------------------------------------------------------------ | -------------- |
+| `zoneMembership` | The zone interpretation from `internal.zone.resolveMembership`                       | Phases 2 and 3 |
+| `expandedGroups` | Each entry's wildcard-expanded `from` / `to` lists, as `<group>.<entry>.<direction>` | Phase 2        |
 
 The merged zone namespace, the in-scope zone names, the collected zone references and the raw diagnostic lists are scratch values. They stay inside the pipeline run.
 
@@ -217,9 +214,13 @@ Overlap checks skip ancestor/descendant pairs, because that sharing is intention
 | `wildcardZoneMixed`          | `<group>.<entry>.<direction>`                     | A `from` / `to` list that names an explicit zone the wildcard beside it already covers: a root zone or the local zone on the `from` side, any zone on the `to` side.                                                                                                                                               |
 | `crossAxisOverlap`           | `zones.<zone>`                                    | Two unrelated zones whose effective from-side axes are strictly split, one interface-only and the other CIDR-only, so alphabetical jump order may shadow one. Multi-axis zones, ancestor/descendant pairs and empty grouping zones are not flagged.                                                                |
 
-## Phase 2: expand
+## Phase 2: dispatch
 
-`internal.entry.toCells` does the cartesian product across an entry's directions. Directions present on the entry (`from` and / or `to`) are auto-detected, so the same call works for bidirectional and single-direction groups uniformly. The orchestrator maps over each rule group's collection:
+`internal.dispatch.dispatchTable` combines entry expansion, local-zone filtering, priority resolution, chain placement, slot sorting, and dispatch-tree assembly in one phase, adding `ctx.dispatchTrees` while keeping `table` untouched.
+
+### 2.1 Expansion and local-zone filtering
+
+Private `toCells` computes the cartesian product across an entry's directions (`from` and/or `to`), auto-detecting which directions are present so the same call works for bidirectional and single-direction groups (`dnats` / `sroutes` carry only `from`; `droutes` only `to`) uniformly:
 
 ```
 filters.web-out = {
@@ -228,22 +229,18 @@ filters.web-out = {
 };
 ↓ toCells
 [
-  { from = "lan";   to = "wan"; rule = …; priority = "default"; … }
-  { from = "lan";   to = "vpn"; rule = …; priority = "default"; … }
-  { from = "guest"; to = "wan"; rule = …; priority = "default"; … }
-  { from = "guest"; to = "vpn"; rule = …; priority = "default"; … }
+  { from = "lan";   to = "wan"; rule = …; … }
+  { from = "lan";   to = "vpn"; rule = …; … }
+  { from = "guest"; to = "wan"; rule = …; … }
+  { from = "guest"; to = "vpn"; rule = …; … }
 ]
 ```
 
-The orchestrator then drops each cell whose `settings.localZone` direction has no match at the cell's hook, as `internal.zone.localCellMatchable` decides from the hook `internal.placement.chainAttrsForCell` gives it ([ADR-0013](adr/0013-local-zone-compiles-to-a-host-match.md)). Phase 1 has already rejected such cells built from explicit names, so only cells a wildcard produced are dropped: the local-zone cell of a dnat's `from = [ "all" ]` at prerouting, or a bridge table's `local` to `local` cell.
+Chain placement (`internal.placement.chainAttrsForCell`) is computed once per cell. `internal.zone.localCellMatchable` then drops each cell whose `settings.localZone` direction has no match at the cell's hook ([ADR-0013](adr/0013-local-zone-compiles-to-a-host-match.md)). Phase 1 has already rejected such cells built from explicit names, so only cells a wildcard produced are dropped: the local-zone cell of a dnat's `from = [ "all" ]` at prerouting, or a bridge table's `local` to `local` cell.
 
-Each cell preserves the original entry's body (`rule`, `priority`, `comment`, etc.) but with singular direction values. Single-direction entries (`dnats` / `sroutes` carry only `from`; `droutes` only `to`) produce one cell per scalar value of the direction they have. Output is a flat list per rule group: `{ filter, snat, dnat, sroute, droute, policy } = [ cells … ]`.
+### 2.2 Placement and dispatch trees
 
-## Phase 3: dispatch + sort
-
-### 3.1 Dispatch
-
-Each cell goes to a chain based on its group:
+Each surviving cell goes to a base chain based on its group and directions:
 
 | Group      | Chain dispatch                                                                                                                               |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -256,23 +253,23 @@ Each cell goes to a chain based on its group:
 
 The per-entry `chain` override submodule on `filters` / `snats` / `dnats` redirects a cell to a custom hook + priority chain (e.g., rpfilter at `prerouting + raw`).
 
-Cells are grouped per base chain (`ctx.groupedByChain`), and each group becomes one dispatch tree (`ctx.dispatchTrees.<baseChainName>`):
+Cells are grouped per base chain (`baseChainNameOf`), and each group becomes one dispatch tree (`ctx.dispatchTrees.<baseChainName>`):
 
 - **`subChains`** — one sub-chain per `(from, to)` with cells, plus a **transparent dispatcher** with empty slots for every ancestor of a from-zone that has cells. Only root zones jump from the base chain, so a descendant is reachable only through its ancestors' sub-chains. A cell-bearing sub-chain wins over a transparent dispatcher of the same name.
 - **`roots`** — the sub-chains the base chain jumps to: those whose `from` is a root zone, plus those without a `from` (droutes), which dispatch flat. Sorted by name.
 - **`children`** (per sub-chain) — the sub-chains its child-dispatch jumps target: for each child of the sub-chain's from-zone, in lexical order, the child's sub-chain for the same to-zone, if it exists.
 
-### 3.2 Sort
+### 2.3 Priority resolution, sort, and cell projection
 
-`internal.priority.resolvePriority` resolves entry priority symbols (`first` / `preDispatch` / `postDispatch` / `default` / `last`) to ints (Phase 1 runs this for every entry; the pre-resolved values land in `ctx.resolvedPriorities`). Each sub-chain's slots sort by `(priority asc, name asc)`. Name is the attrset key from the original collection; it acts as a stable tiebreaker.
+Private `resolvePriority` resolves entry priority symbols (`first` = 1, `preDispatch` = 50, `postDispatch` = 100, `default` = 500, `last` = 999) to ints and passes explicit ints through (`policies` have no `priority` field). The cutoff at `100` (between `preDispatch=50` and `postDispatch=100`) splits each sub-chain's cells into `preChildCells` (before child-dispatch jumps) and `postChildCells` (after them — see Phase 3).
 
-The cutoff at `100` (between `preDispatch=50` and `postDispatch=100`) splits each sub-chain's cells into two slots: before the child-dispatch jumps and after them — see Phase 4.
+Priority-bearing cells sort by `(priority asc, name asc, group asc)`, and policy tail cells sort at the end of `postChildCells` by `(name asc, group asc)`. Each cell is then projected to the Phase 3 seam shape — `{ group; name; comment; rule; }` for non-policy groups and `{ group; name; comment; verdict; }` for `policies` — stripping `chain`, resolved `priority`, and redundant `from` / `to`.
 
-## Phase 4: emit
+## Phase 3: emit
 
 Renders the dispatch trees and the rest of the table state into one `nftypes.dsl.table` value.
 
-### 4.1 Per-zone sets
+### 3.1 Per-zone sets
 
 For each zone, generate up to three sets:
 
@@ -280,11 +277,11 @@ For each zone, generate up to three sets:
 - `<name>_v4` — `type ipv4_addr; flags interval` of v4 CIDRs (coalesced by `libnet.cidr.summarize`).
 - `<name>_v6` — `type ipv6_addr; flags interval` of v6 CIDRs (coalesced by `libnet.cidr.summarize`).
 
-Each set carries the union of the zone's own interfaces/CIDRs **plus every descendant's, transitively**. A child zone is a refinement of its parent, so anything that matches the child must also match the parent's base-chain dispatch jump (the child is reached from there via the parent's child-dispatch sub-rule). Within one family the union only ever widens the parent's match (OR inside the set); a set whose content comes **only** from descendants must not be ANDed into the parent's own gate, which is why jump construction classifies each section by own-ness (§4.4) — adding a descendant never shrinks what an ancestor matches. CIDR sets are coalesced at compile time: exact duplicates collapse, subset overlaps drop (descendant `10.0.0.5/32` inside parent `10.0.0.0/24` → just `10.0.0.0/24`), and adjacent sibling prefixes fuse (`10.0.0.0/24` + `10.0.1.0/24` → `10.0.0.0/23`). The rendered set matches the live kernel state without relying on the kernel-side `auto-merge` flag. Empty sets are skipped. Per-direction match expressions used by jumps are constructed by `zoneMembership.directionVariants` from these set names.
+Each set carries the union of the zone's own interfaces/CIDRs **plus every descendant's, transitively**. A child zone is a refinement of its parent, so anything that matches the child must also match the parent's base-chain dispatch jump (the child is reached from there via the parent's child-dispatch sub-rule). Within one family the union only ever widens the parent's match (OR inside the set); a set whose content comes **only** from descendants must not be ANDed into the parent's own gate, which is why jump construction classifies each section by own-ness (§3.4) — adding a descendant never shrinks what an ancestor matches. CIDR sets are coalesced at compile time: exact duplicates collapse, subset overlaps drop (descendant `10.0.0.5/32` inside parent `10.0.0.0/24` → just `10.0.0.0/24`), and adjacent sibling prefixes fuse (`10.0.0.0/24` + `10.0.1.0/24` → `10.0.0.0/23`). The rendered set matches the live kernel state without relying on the kernel-side `auto-merge` flag. Empty sets are skipped. Per-direction match expressions used by jumps are constructed by `zoneMembership.directionVariants` from these set names.
 
-### 4.2 Base chains
+### 3.2 Base chains
 
-One base chain per dispatch tree in `ctx.dispatchTrees` (Phase 3). A hook where no cell lands has no dispatch tree, so it gets no base chain and no chain policy: a table with no cell at input leaves input unfiltered. Default placements:
+One base chain per dispatch tree in `ctx.dispatchTrees` (Phase 2). A hook where no cell lands has no dispatch tree, so it gets no base chain and no chain policy: a table with no cell at input leaves input unfiltered. Default placements:
 
 - **Filter base chains** — `input`, `forward`, `output` at `priority filter`. Header: `type filter hook <name> priority filter; policy <chainPolicy>;`.
 - **NAT base chains** — `prerouting` (DNAT) at `dstnat`, `postrouting` (SNAT) at `srcnat`.
@@ -299,15 +296,15 @@ That fallback would turn a NAT placement the kernel refuses into a filter chain 
 
 1. (filter only) stateful boilerplate (`ct state established,related accept; ct state invalid drop`) if `settings.stateful` (default true).
 2. (filter input only) loopback boilerplate (`iif lo accept`) if `settings.loopback` (default true).
-3. **Root-zone dispatch jumps** — one jump per root sub-chain (see §4.4). Built by `internal.emit.mkRootJumpRules`. Descendant sub-chains are reached through their parent's child-dispatch, not the base chain.
+3. **Root-zone dispatch jumps** — one jump per root sub-chain (see §3.4). Built by `internal.emit.mkRootJumpRules`. Descendant sub-chains are reached through their parent's child-dispatch, not the base chain.
 
 Chain `policy <chainPolicy>` is declared on the chain header (filter chains only), not as a rule. Cells with `preDispatch` / `postDispatch` priority symbols land in their sub-chain's `preChildCells` / `postChildCells` slot — _not_ in the base chain.
 
-### 4.3 Per-pair sub-chains
+### 3.3 Per-pair sub-chains
 
 For each sub-chain in a dispatch tree, emit one chain. Inside it: sorted cells (filter / snat / dnat / sroute / droute rules) plus the tail rule from the matching policy if any.
 
-**Naming convention:** `<baseChainName>__<from>-TO-<to>`, `<baseChainName>__<from>` or `<baseChainName>__<to>` (double-underscore separator), built by `internal.placement.subChainNameOf`. Phase 3 already keys each dispatch tree's `subChains` by these names, so Phase 4 emits them verbatim. The `baseChainName` is the dispatch tree's key from Phase 3 (`"<hook>-at-<priority>"`). Zone names can't contain the uppercase `-TO-`, so no two zone pairs, and no zone pair and single zone, share a name (ADR-0011). A from-only and a to-only sub-chain for the same zone still can (#20):
+**Naming convention:** `<baseChainName>__<from>-TO-<to>`, `<baseChainName>__<from>` or `<baseChainName>__<to>` (double-underscore separator), built by `internal.placement.subChainNameOf`. Phase 2 already keys each dispatch tree's `subChains` by these names, so Phase 3 emits them verbatim. The `baseChainName` is the dispatch tree's key from Phase 2 (`"<hook>-at-<priority>"`). Zone names can't contain the uppercase `-TO-`, so no two zone pairs, and no zone pair and single zone, share a name (ADR-0011). A from-only and a to-only sub-chain for the same zone still can (#20):
 
 | Group / scenario                                     | Sub-chain name                      |
 | ---------------------------------------------------- | ----------------------------------- |
@@ -321,7 +318,7 @@ For each sub-chain in a dispatch tree, emit one chain. Inside it: sorted cells (
 
 Verbose but readable: each name joins the base chain name and the zones, so the name → `(hook, priority, from, to)` mapping is mechanical and auditable in the generated JSON.
 
-**Body:** pre-child cells, one child-dispatch jump per child × from-side variant of the child's match, then post-child cells and the policy tail rule (if any). The cells arrive sorted from Phase 3; transparent dispatchers hold only the jumps.
+**Body:** pre-child cells, one child-dispatch jump per child × from-side variant of the child's match, then post-child cells and the policy tail rule (if any). The cells arrive sorted from Phase 2; transparent dispatchers hold only the jumps.
 
 **Rule body emission per group.** Each cell records its `group`, and emission picks the body's shape by group, not by which keys the body has:
 
@@ -330,9 +327,9 @@ Verbose but readable: each name joins the base chain name and the zones, so the 
 - **dnat** — `cell.rule.match = [...]; cell.rule.action.{dnat|redirect} = { ... }` → match conditions ++ action statement.
 - **policy** — `cell.verdict = "accept" | "drop"` → single verdict statement (always the tail rule).
 
-### 4.4 Jumps
+### 3.4 Jumps
 
-In each base chain, emit one or more jumps per sub-chain in its dispatch tree's `roots`. Match conditions select packets belonging to the `(from, to)` pair using per-zone sets from §4.1 — or via `zone.matchOverride.<side>` slot content where the user supplied an override — and the verdict is `jump <sub-chain-name>`.
+In each base chain, emit one or more jumps per sub-chain in its dispatch tree's `roots`. Match conditions select packets belonging to the `(from, to)` pair using per-zone sets from §3.1 — or via `zone.matchOverride.<side>` slot content where the user supplied an override — and the verdict is `jump <sub-chain-name>`.
 
 **Per-direction variants — _not_ a single ANDed clause list.** In `inet` family, `ip <addr>` and `ip6 <addr>` clauses cannot be ANDed in the same rule: a v4 packet hitting `ip6 saddr ...` skips the rule entirely (and vice versa). So each direction emits **one variant per address family** that has a non-empty contribution, plus the optional interface prefix when the hook allows it, plus any `extra` section content the user supplied.
 
@@ -349,9 +346,9 @@ A section "contributes" when it's non-null AND non-empty. Empty list (`[ ]`) and
 
 The `interfaces` section is **hook-gated**: dropped when the relevant `iifname` / `oifname` field isn't valid at the hook (defense; Phase 1's `chainOverrideUnreachable` check should have caught it). The other sections are hook-agnostic.
 
-**Own-ness.** The auto-path sets are transitive unions (§4.1), so each section is additionally classified as **own** (anchored by the zone's raw `interfaces` / `cidrs` as classified privately by the zone module, or by an active override — overrides are own by definition) vs **inherited** (present in the union set only through descendants). Only own sections AND together. An inherited section ANDed into the gate would narrow the ancestor's dispatch to just the descendant's traffic — e.g. an address-only node under an interface-only zone would turn the zone's `iifname @<zone>_iifs` gate into `iifname @<zone>_iifs ip saddr @<zone>_v4`, cutting off every other host in the zone. Inherited sections widen the gate instead: inherited v4/v6 each become one extra OR variant behind the own prefix (unless the own gate is interface/extra-only, which is family-agnostic and already covers the subtree), and inherited interfaces become one standalone family-agnostic variant. Pinned by the `parent-mixed-sections` / `parent-mixed-sections-mirror` scenario tests.
+**Own-ness.** The auto-path sets are transitive unions (§3.1), so each section is additionally classified as **own** (anchored by the zone's raw `interfaces` / `cidrs` as classified privately by the zone module, or by an active override — overrides are own by definition) vs **inherited** (present in the union set only through descendants). Only own sections AND together. An inherited section ANDed into the gate would narrow the ancestor's dispatch to just the descendant's traffic — e.g. an address-only node under an interface-only zone would turn the zone's `iifname @<zone>_iifs` gate into `iifname @<zone>_iifs ip saddr @<zone>_v4`, cutting off every other host in the zone. Inherited sections widen the gate instead: inherited v4/v6 each become one extra OR variant behind the own prefix (unless the own gate is interface/extra-only, which is family-agnostic and already covers the subtree), and inherited interfaces become one standalone family-agnostic variant. Pinned by the `parent-mixed-sections` / `parent-mixed-sections-mirror` scenario tests.
 
-> Note — _section_ here is unrelated to the _slot_ concept defined in the glossary. Slots (`preChildCells` / `postChildCells`) are Phase 3 cell placements within a sub-chain; override sections are per-direction match-clause containers within `matchOverride`. Different concepts, same generic vocabulary; they never appear together in code.
+> Note — _section_ here is unrelated to the _slot_ concept defined in the glossary. Slots (`preChildCells` / `postChildCells`) are Phase 2 cell placements within a sub-chain; override sections are per-direction match-clause containers within `matchOverride`. Different concepts, same generic vocabulary; they never appear together in code.
 
 **Variant construction.**
 
@@ -404,7 +401,7 @@ fromVariant ++ toVariant ++ [ (jump subChainName) ]
 | `output`      | ✗                | ✓                |
 | `postrouting` | ✓                | ✓                |
 
-When the hook makes the only available field unavailable AND the zone has no addr sets, the direction produces 0 variants. This case shouldn't reach Phase 4 because Phase 1 flags it with `chainOverrideUnreachable`; if it does (defense), the empty cartesian product drops the entire jump for that sub-chain — sub-chain becomes unreachable rather than over-permissive.
+When the hook makes the only available field unavailable AND the zone has no addr sets, the direction produces 0 variants. This case shouldn't reach Phase 3 because Phase 1 flags it with `chainOverrideUnreachable`; if it does (defense), the empty cartesian product drops the entire jump for that sub-chain — sub-chain becomes unreachable rather than over-permissive.
 
 **localZone references.** The `localZone` direction is a sentinel — never a declared zone, never has zone sets — so its variant comes from the hook instead ([ADR-0013](adr/0013-local-zone-compiles-to-a-host-match.md)): no match clause where the hook implies the local zone (`to` at input, `from` at output), `meta iif "lo"` for `from` at input, `meta iif 0` for `from` at postrouting, and `fib daddr type local` for `to` at prerouting, output and postrouting. Where no packet of the host passes (`from` at prerouting, `from` or `to` at forward), and in a bridge table at every hook that does not imply the local zone, it yields no variant, so no jump is emitted; Phase 1 rejects those references with `localZoneNotMatchable`, and Phase 2 drops such cells a wildcard produced. Single-direction sub-chains (dnat / sroute have no `to`; droute has no `from`) get the same wildcard treatment for the missing direction.
 
@@ -424,11 +421,11 @@ mkSubChain = { hook, subChain, subChains, zoneMembership }:
   { rules; };       # slots around jumps to the sub-chain's children
 ```
 
-### 4.5 User objects
+### 3.5 User objects
 
 `table.objects.<kind>.<name>` values go to the table's nftypes object containers. The object options reuse nftypes' schema bodies, so they keep nft's JSON field names, such as `elem` and `rate_unit`; `nftypes.dsl.table` takes the DSL names, so emit renames those fields (`dslObjectFieldNames` in `lib/internal/emit.nix`). The compile pipeline fills in the `family` / `name` / `table` fields stripped at the type layer (the `asUserBody` helper in `lib/types/table.nix`).
 
-### 4.6 Assemble
+### 3.6 Assemble
 
 `nftypes.dsl.table family name body` produces the marker-tagged table value. The body assembles:
 
@@ -455,14 +452,10 @@ lib/
                                family-wide priority symbols,
                                chainTypeFor, hooksWithOifname.
     zone.nix                 — resolveMembership (zone interpretation
-                               shared by Phase 1 validators and Phase 4
-                               emit: sets, hierarchy, validation and
-                               dispatch variants).
-    entry.nix                — toCells (one entry → list of cells per
-                               cartesian product of from / to).
-    priority.nix             — resolvePriority (symbol → int),
-                               entryPriorities (canonical symbol → int
-                               table consumed by Phase 3).
+                               shared by Phase 1 validators, Phase 2
+                               local-zone filtering, and Phase 3 emit:
+                               sets, hierarchy, validation and dispatch
+                               variants).
     node.nix                 — toZone (node → zone lowering).
     refs.nix                 — extractRefs (recursive walker that
                                extracts named-object refs from any
@@ -471,7 +464,7 @@ lib/
     placement.nix            — chainAttrsForEntry + chainAttrsForCell
                                (override / local-zone / default
                                selection for Phase 1 validation and
-                               Phase 3 dispatch); baseChainNameOf +
+                               Phase 2 dispatch); baseChainNameOf +
                                subChainNameOf (shared chain naming).
 
     # Layer 1 — phase orchestrators (consume the leaves above)
@@ -480,25 +473,22 @@ lib/
                                normalizeTable (throwing adapter for
                                the compile pipeline); compute steps
                                and validators are private.
-    expand.nix               — Phase 2 orchestrator: expandTable
-                               (cartesian product per entry into cells).
-    dispatch.nix             — Phase 3 orchestrator: dispatchAndSort
-                               (groupCellsByChain → cells per base
-                               chain keyed by `<hook>-at-<priority>`,
-                               then buildDispatchTrees: per-(from, to)
-                               sub-chains with pre/post-child slots,
-                               transparent dispatchers, roots and
-                               children).
-    emit.nix                 — Phase 4 orchestrator: emitTable
+    dispatch.nix             — Phase 2 orchestrator: dispatchTable
+                               (expands entries into cells, resolves
+                               priorities, drops unmatchable local-zone
+                               wildcard cells, builds dispatch trees
+                               with pre/post-child slots, transparent
+                               dispatchers, roots and children, and
+                               projects cells).
+    emit.nix                 — Phase 3 orchestrator: emitTable
                                (emitBaseChains → emitSubChains →
                                emitUserObjects → assembleOutput) plus
                                every helper used by those phases
                                (mkBaseChain, mkSubChain, mkRuleBody,
-                               mkRootJumpRules, mkSubChains,
-                               mkDirectionVariants, etc.).
+                               mkRootJumpRules, mkSubChains, etc.).
 
     # Layer 2 — top-level orchestrator (consumes all phases above)
-    compile.nix              — pipes Phase 1-4 together; exposes
+    compile.nix              — pipes Phase 1-3 together; exposes
                                compile, mkTable, mkRuleset (the
                                internal entry points wrapped by the
                                public API in lib/default.nix).
@@ -517,41 +507,40 @@ Each internal module has a unit-test file under `tests/unit/internal/<module>.ni
 Recorded as ADRs in [`docs/adr/`](adr/): DSL-only rule construction
 (0001), chain naming (0002), the object-reference extractor (0003),
 zone-derived sets in rule bodies (0004), single-table compile (0005),
-and Phase 1 validation (0009). Whether Phase 4 should report errors
+and Phase 1 validation (0009). Whether Phase 3 should report errors
 is open as [#10](https://github.com/petohorvath/nixos-nftzones/issues/10).
 
 ## Status
 
-All four phases are implemented, unit-tested, and wired through the public API (`nftzones.mkTable name body` / `nftzones.mkRuleset name body`).
+All three phases are implemented, unit-tested, and wired through the public API (`nftzones.mkTable name body` / `nftzones.mkRuleset name body`).
 
 The pipeline end-to-end:
 
-`compile` pipes four sub-orchestrators; each one is itself a `lib.pipe` over per-phase steps:
+`compile` pipes three phase orchestrators; `emitTable` is itself a `lib.pipe` over its four emit steps:
 
 ```nix
 compile = table:
   lib.pipe table [
     normalizeTable     # Phase 1
-    expandTable        # Phase 2
-    dispatchAndSort    # Phase 3
-    emitTable          # Phase 4
+    dispatchTable      # Phase 2
+    emitTable          # Phase 3
   ];
 
 # Phase 1 — internal/normalize.nix
 normalizeTable = table:      # throws on errors, lib.warn per warning
   { inherit table;
-    ctx = { zoneMembership; expandedGroups; resolvedPriorities; };
+    ctx = { zoneMembership; expandedGroups; };
   };
 diagnose = table:            # same pipeline run, as data
   { errors = [ { tag; path; message; } … ]; warnings = [ … ]; };
 
-# Phase 3 — internal/dispatch.nix
-dispatchAndSort = lib.pipe state [
-  groupCellsByChain        # ctx.groupedByChain
-  buildDispatchTrees       # ctx.dispatchTrees
-];
+# Phase 2 — internal/dispatch.nix
+dispatchTable = { table, ctx }:
+  { inherit table;
+    ctx = ctx // { dispatchTrees = ...; };
+  };
 
-# Phase 4 — internal/emit.nix (reads ctx.zoneMembership.sets from Phase 1)
+# Phase 3 — internal/emit.nix (reads ctx.zoneMembership.sets from Phase 1)
 emitTable = lib.pipe state [
   emitBaseChains           # ctx.baseChains
   emitSubChains            # ctx.subChains
