@@ -12,8 +12,7 @@
 }:
 let
 
-  inherit (nftzones.internal.dispatch) dispatchAndSort;
-  inherit (nftzones.internal.expand) expandTable;
+  inherit (nftzones.internal.dispatch) dispatchTable;
   inherit (nftzones.internal.normalize) normalizeTable;
 
   inherit (helpers) evalTable;
@@ -21,27 +20,71 @@ let
   inherit (nftypes.dsl) accept mangle;
   inherit (nftypes.dsl.fields) meta;
 
-  # Run Phase 1 + Phase 2 + Phase 3 against an evalModules-produced
-  # table and return the final `ctx`. Tests inspect `ctx.dispatchTrees`.
-  runDispatch =
+  # Run Phase 1 + Phase 2 against an evalModules-produced table and
+  # return `{ table; ctx; }`.
+  runDispatchState =
     body:
-    (lib.pipe (evalTable body) [
+    lib.pipe (evalTable body) [
       normalizeTable
-      expandTable
-      dispatchAndSort
-    ]).ctx;
+      dispatchTable
+    ];
+
+  # Run Phase 1 + Phase 2 against an evalModules-produced table and
+  # return the final `ctx`. Tests inspect `ctx.dispatchTrees`.
+  runDispatch = body: (runDispatchState body).ctx;
 
   cellNames = map (cell: cell.name);
 in
 {
-  # ===== dispatchAndSort — empty cells =====
+  # ===== dispatch module surface — exports only dispatchTable =====
+
+  testDispatchExportsOnlyDispatchTable = {
+    expr = builtins.attrNames nftzones.internal.dispatch;
+    expected = [ "dispatchTable" ];
+  };
+
+  # ===== dispatchTable — ctx contract & input table immutability =====
+
+  testDispatchCtxAndTableContract = {
+    expr =
+      let
+        inputTable = evalTable {
+          name = "fw";
+          zones = {
+            lan.interfaces = [ "lan0" ];
+            wan.interfaces = [ "wan0" ];
+          };
+          filters.f = {
+            from = [ "all" ];
+            to = [ "wan" ];
+            priority = "first";
+            rule = [ accept ];
+          };
+        };
+        result = dispatchTable (normalizeTable inputTable);
+      in
+      {
+        ctxKeys = builtins.attrNames result.ctx;
+        tableUntouched = result.table == inputTable;
+      };
+    expected = {
+      ctxKeys = [
+        "dispatchTrees"
+        "expandedGroups"
+        "zoneMembership"
+      ];
+      tableUntouched = true;
+    };
+  };
+
+  # ===== dispatchTable — empty cells =====
 
   testDispatchEmpty = {
     expr = (runDispatch { name = "fw"; }).dispatchTrees;
     expected = { };
   };
 
-  # ===== dispatchAndSort — filter to localZone → input chain =====
+  # ===== dispatchTable — filter to localZone → input chain =====
 
   testDispatchFilterToLocal = {
     expr =
@@ -70,7 +113,7 @@ in
     };
   };
 
-  # ===== dispatchAndSort — filter from localZone → output chain =====
+  # ===== dispatchTable — filter from localZone → output chain =====
 
   testDispatchFilterFromLocal = {
     expr =
@@ -99,7 +142,7 @@ in
     };
   };
 
-  # ===== dispatchAndSort — filter neither side localZone → forward chain =====
+  # ===== dispatchTable — filter neither side localZone → forward chain =====
 
   testDispatchFilterForward = {
     expr =
@@ -133,7 +176,7 @@ in
     };
   };
 
-  # ===== dispatchAndSort — snat → postrouting@srcnat =====
+  # ===== dispatchTable — snat → postrouting@srcnat =====
 
   testDispatchSnat = {
     expr =
@@ -167,7 +210,7 @@ in
     };
   };
 
-  # ===== dispatchAndSort — dnat (single-direction `from`) =====
+  # ===== dispatchTable — dnat (single-direction `from`) =====
 
   testDispatchDnat = {
     expr =
@@ -215,7 +258,7 @@ in
     };
   };
 
-  # ===== dispatchAndSort — droute (single-direction `to`) =====
+  # ===== dispatchTable — droute (single-direction `to`) =====
 
   testDispatchDroute = {
     expr =
@@ -250,7 +293,7 @@ in
     };
   };
 
-  # ===== dispatchAndSort — chain override → synthesized chain key =====
+  # ===== dispatchTable — chain override → synthesized chain key =====
 
   testDispatchChainOverride = {
     expr =
@@ -283,7 +326,7 @@ in
     };
   };
 
-  # ===== dispatchAndSort — int priority on chain override collapses
+  # ===== dispatchTable — int priority on chain override collapses
   # into the same tree as the symbol-form default =====
 
   testDispatchIntPriorityCanonicalizes = {
@@ -328,7 +371,7 @@ in
     };
   };
 
-  # ===== dispatchAndSort — pre-child priority (< 100) → preChildCells =====
+  # ===== dispatchTable — pre-child priority (< 100) → preChildCells =====
 
   testDispatchPreChildSlot = {
     # priority `"first"` resolves to 1 < 100 → preChildCells.
@@ -363,7 +406,7 @@ in
     };
   };
 
-  # ===== dispatchAndSort — post-child priority (>= 100) → postChildCells =====
+  # ===== dispatchTable — post-child priority (>= 100) → postChildCells =====
 
   testDispatchPostChildSlot = {
     # priority `"last"` resolves to 999 >= 100 → postChildCells.
@@ -398,7 +441,7 @@ in
     };
   };
 
-  # ===== dispatchAndSort — default priority (500) → postChildCells =====
+  # ===== dispatchTable — default priority (500) → postChildCells =====
 
   testDispatchDefaultSlot = {
     # Default priority (500) lands in postChildCells — the natural
@@ -433,7 +476,7 @@ in
     };
   };
 
-  # ===== dispatchAndSort — sort by (priority, name) within postChildCells =====
+  # ===== dispatchTable — sort by (priority, name) within postChildCells =====
 
   testDispatchSortOrder = {
     expr =
@@ -479,7 +522,7 @@ in
     ];
   };
 
-  # ===== dispatchAndSort — filter + policy: the policy sorts last =====
+  # ===== dispatchTable — filter + policy: the policy sorts last =====
 
   testDispatchPolicyAtEnd = {
     expr =
@@ -512,7 +555,7 @@ in
     ];
   };
 
-  # ===== dispatchAndSort — same (from, to) in two groups → two chains =====
+  # ===== dispatchTable — same (from, to) in two groups → two chains =====
 
   testDispatchGroupSeparation = {
     # snat lan→wan and filter lan→wan share their zones but belong
@@ -561,7 +604,7 @@ in
     };
   };
 
-  # ===== dispatchAndSort — chain override + default land in same tree =====
+  # ===== dispatchTable — chain override + default land in same tree =====
   # An explicit chain override like `{ hook = "forward"; priority =
   # "filter"; }` must merge into the existing default-chain tree
   # rather than creating a duplicate. Documented in dispatch.nix.
@@ -603,7 +646,7 @@ in
     ];
   };
 
-  # ===== dispatchAndSort — pre + post sub-slots populate independently =====
+  # ===== dispatchTable — pre + post sub-slots populate independently =====
   # One sub-chain receives one cell per sub-slot. Verifies the cells
   # split correctly inside `subChainOf`.
 
@@ -654,7 +697,7 @@ in
     };
   };
 
-  # ===== dispatchAndSort — policy fan-out spans multiple sub-chains =====
+  # ===== dispatchTable — policy fan-out spans multiple sub-chains =====
   # One policy with `from = [ "lan" "guest" ]; to = [ "wan" ]` must
   # land in two distinct sub-chains, both as tail rules.
 
@@ -694,10 +737,10 @@ in
     };
   };
 
-  # ===== dispatchAndSort — tree carries hook + priority as fields =====
+  # ===== dispatchTable — tree carries hook + priority as fields =====
 
   testDispatchTreeFields = {
-    # Verify Phase 4 doesn't have to parse the chain key — the
+    # Verify Phase 3 doesn't have to parse the chain key — the
     # tree exposes hook and priority directly.
     expr =
       let
@@ -736,7 +779,7 @@ in
     };
   };
 
-  # ===== dispatchAndSort — transparent dispatcher for a cell-less parent =====
+  # ===== dispatchTable — transparent dispatcher for a cell-less parent =====
 
   testDispatchTransparentDispatcher = {
     # web-server (node under dmz) has a cell; dmz has none. The
@@ -778,7 +821,7 @@ in
     };
   };
 
-  # ===== dispatchAndSort — roots: root from-zones, from-less sub-chains =====
+  # ===== dispatchTable — roots: root from-zones, from-less sub-chains =====
 
   testDispatchRoots = {
     # dmz is a root; web-server (node under dmz) is reached only
@@ -822,7 +865,7 @@ in
     };
   };
 
-  # ===== dispatchAndSort — children are child sub-chains with content =====
+  # ===== dispatchTable — children are child sub-chains with content =====
 
   testDispatchChildren = {
     # dmz keeps its own cell and lists the children whose sub-chain
@@ -876,6 +919,576 @@ in
       ];
       dmzCells = [ "dmz-ssh" ];
       webServerChildren = [ ];
+    };
+  };
+
+  # ===== dispatchTable — priority symbols & boundaries across all 5 groups =====
+
+  testDispatchPrioritySymbolsAndBoundariesAcrossAllGroups = {
+    # Interleave every entry-priority symbol (`m-*`) with +/-1
+    # boundary ints across all 5 priority-bearing groups. Entry names
+    # are chosen adversarially against the `(priority, name)` tiebreaker:
+    # the lower neighbour starts with `z-` (sorts AFTER `m-*` on a tie)
+    # and the upper neighbour starts with `a-` (sorts BEFORE `m-*` on
+    # a tie), so any +/-1 shift in any symbol's numeric value reverses
+    # the order and fails the test.
+    expr =
+      let
+        priorities = {
+          z-neg300 = -300;
+          z-0 = 0;
+          m-first = "first";
+          a-2 = 2;
+          z-49 = 49;
+          m-pre-dispatch = "preDispatch";
+          a-51 = 51;
+          z-99 = 99;
+          m-post-dispatch = "postDispatch";
+          a-101 = 101;
+          z-499 = 499;
+          m-default = "default";
+          a-501 = 501;
+          z-998 = 998;
+          m-last = "last";
+          a-1000 = 1000;
+        };
+
+        mkEntries = mkEntry: builtins.mapAttrs (_: mkEntry) priorities;
+
+        trees =
+          (runDispatch {
+            name = "fw";
+            zones = {
+              lan.interfaces = [ "lan0" ];
+              wan.interfaces = [ "wan0" ];
+            };
+            filters = mkEntries (priority: {
+              from = [ "lan" ];
+              to = [ "wan" ];
+              rule = [ accept ];
+              inherit priority;
+            });
+            snats = mkEntries (priority: {
+              from = [ "lan" ];
+              to = [ "wan" ];
+              rule.action.masquerade = { };
+              inherit priority;
+            });
+            dnats = mkEntries (priority: {
+              from = [ "wan" ];
+              rule = {
+                match = [ ];
+                action.redirect.port = 22;
+              };
+              inherit priority;
+            });
+            sroutes = mkEntries (priority: {
+              from = [ "lan" ];
+              rule = [ (mangle meta.mark 1) ];
+              inherit priority;
+            });
+            droutes = mkEntries (priority: {
+              to = [ "wan" ];
+              rule = [ (mangle meta.mark 2) ];
+              inherit priority;
+            });
+          }).dispatchTrees;
+
+        slotsOf = sub: {
+          pre = cellNames sub.preChildCells;
+          post = cellNames sub.postChildCells;
+        };
+      in
+      {
+        filters = slotsOf trees."forward-at-filter".subChains."forward-at-filter__lan-TO-wan";
+        snats = slotsOf trees."postrouting-at-srcnat".subChains."postrouting-at-srcnat__lan-TO-wan";
+        dnats = slotsOf trees."prerouting-at-dstnat".subChains."prerouting-at-dstnat__wan";
+        sroutes = slotsOf trees."prerouting-at-mangle".subChains."prerouting-at-mangle__lan";
+        droutes = slotsOf trees."output-at-mangle".subChains."output-at-mangle__wan";
+      };
+    expected =
+      let
+        expectedSlots = {
+          pre = [
+            "z-neg300"
+            "z-0"
+            "m-first"
+            "a-2"
+            "z-49"
+            "m-pre-dispatch"
+            "a-51"
+            "z-99"
+          ];
+          post = [
+            "m-post-dispatch"
+            "a-101"
+            "z-499"
+            "m-default"
+            "a-501"
+            "z-998"
+            "m-last"
+            "a-1000"
+          ];
+        };
+      in
+      {
+        filters = expectedSlots;
+        snats = expectedSlots;
+        dnats = expectedSlots;
+        sroutes = expectedSlots;
+        droutes = expectedSlots;
+      };
+  };
+
+  # ===== dispatchTable — cartesian & single-direction fan-out =====
+
+  testDispatchCartesianAndSingleDirectionFanOut = {
+    expr =
+      let
+        trees =
+          (runDispatch {
+            name = "fw";
+            zones = {
+              lan.interfaces = [ "lan0" ];
+              guest.interfaces = [ "guest0" ];
+              wan.interfaces = [ "wan0" ];
+              vpn.interfaces = [ "vpn0" ];
+            };
+            filters.web-out = {
+              from = [
+                "lan"
+                "guest"
+              ];
+              to = [
+                "wan"
+                "vpn"
+              ];
+              rule = [ accept ];
+            };
+            dnats.fwd = {
+              from = [
+                "wan"
+                "vpn"
+              ];
+              rule = {
+                match = [ ];
+                action.redirect.port = 80;
+              };
+            };
+            sroutes.mark-in = {
+              from = [
+                "lan"
+                "guest"
+              ];
+              rule = [ (mangle meta.mark 1) ];
+            };
+            droutes.mark-out = {
+              to = [
+                "wan"
+                "vpn"
+              ];
+              rule = [ (mangle meta.mark 2) ];
+            };
+          }).dispatchTrees;
+      in
+      {
+        filterSubs = builtins.attrNames trees."forward-at-filter".subChains;
+        dnatSubs = builtins.attrNames trees."prerouting-at-dstnat".subChains;
+        dnatNoTo = builtins.all (s: (s ? from) && !(s ? to)) (
+          builtins.attrValues trees."prerouting-at-dstnat".subChains
+        );
+        srouteSubs = builtins.attrNames trees."prerouting-at-mangle".subChains;
+        srouteNoTo = builtins.all (s: (s ? from) && !(s ? to)) (
+          builtins.attrValues trees."prerouting-at-mangle".subChains
+        );
+        drouteSubs = builtins.attrNames trees."output-at-mangle".subChains;
+        drouteNoFrom = builtins.all (s: !(s ? from) && (s ? to)) (
+          builtins.attrValues trees."output-at-mangle".subChains
+        );
+      };
+    expected = {
+      filterSubs = [
+        "forward-at-filter__guest-TO-vpn"
+        "forward-at-filter__guest-TO-wan"
+        "forward-at-filter__lan-TO-vpn"
+        "forward-at-filter__lan-TO-wan"
+      ];
+      dnatSubs = [
+        "prerouting-at-dstnat__vpn"
+        "prerouting-at-dstnat__wan"
+      ];
+      dnatNoTo = true;
+      srouteSubs = [
+        "prerouting-at-mangle__guest"
+        "prerouting-at-mangle__lan"
+      ];
+      srouteNoTo = true;
+      drouteSubs = [
+        "output-at-mangle__vpn"
+        "output-at-mangle__wan"
+      ];
+      drouteNoFrom = true;
+    };
+  };
+
+  # ===== dispatchTable — wildcard expansion, dedup & ADR-0013 local drop =====
+
+  testDispatchWildcardExpansionDedupAndLocalDrop = {
+    expr =
+      let
+        # From-side wildcard expands to root zones + local (deduped with
+        # explicit "lan"); to-side expands to all zones including child
+        # node "web". On dnats/sroutes at prerouting, wildcard-produced
+        # local-zone cells are dropped (ADR-0013).
+        inetTrees =
+          (runDispatch {
+            name = "fw";
+            zones = {
+              lan.interfaces = [ "lan0" ];
+              wan.interfaces = [ "wan0" ];
+            };
+            nodes.web = {
+              parent = "lan";
+              address.ipv4 = "10.0.0.5";
+            };
+            filters.f = {
+              from = [
+                "all"
+                "lan"
+              ];
+              to = [ "wan" ];
+              rule = [ accept ];
+            };
+            dnats.d = {
+              from = [ "all" ];
+              rule = {
+                match = [ ];
+                action.redirect.port = 80;
+              };
+            };
+            sroutes.sr = {
+              from = [ "all" ];
+              rule = [ (mangle meta.mark 1) ];
+            };
+            droutes.dr = {
+              to = [ "all" ];
+              rule = [ (mangle meta.mark 2) ];
+            };
+          }).dispatchTrees;
+
+        # Bridge table drops wildcard-produced local-to-local cell at input.
+        bridgeTrees =
+          (runDispatch {
+            name = "fw";
+            family = "bridge";
+            zones = {
+              lan.interfaces = [ "lan0" ];
+              wan.interfaces = [ "wan0" ];
+            };
+            filters.in-local = {
+              from = [ "all" ];
+              to = [ "local" ];
+              rule = [ accept ];
+            };
+          }).dispatchTrees;
+      in
+      {
+        forwardSubs = builtins.attrNames inetTrees."forward-at-filter".subChains;
+        outputFilterSubs = builtins.attrNames inetTrees."output-at-filter".subChains;
+        dnatSubs = builtins.attrNames inetTrees."prerouting-at-dstnat".subChains;
+        srouteSubs = builtins.attrNames inetTrees."prerouting-at-mangle".subChains;
+        drouteSubs = builtins.attrNames inetTrees."output-at-mangle".subChains;
+        bridgeInputSubs = builtins.attrNames bridgeTrees."input-at-filter".subChains;
+      };
+    expected = {
+      forwardSubs = [
+        "forward-at-filter__lan-TO-wan"
+        "forward-at-filter__wan-TO-wan"
+      ];
+      outputFilterSubs = [ "output-at-filter__local-TO-wan" ];
+      dnatSubs = [
+        "prerouting-at-dstnat__lan"
+        "prerouting-at-dstnat__wan"
+      ];
+      srouteSubs = [
+        "prerouting-at-mangle__lan"
+        "prerouting-at-mangle__wan"
+      ];
+      drouteSubs = [
+        "output-at-mangle__lan"
+        "output-at-mangle__local"
+        "output-at-mangle__wan"
+        "output-at-mangle__web"
+      ];
+      bridgeInputSubs = [
+        "input-at-filter__lan-TO-local"
+        "input-at-filter__wan-TO-local"
+      ];
+    };
+  };
+
+  # ===== dispatchTable — projected cell shape & body preservation =====
+
+  testDispatchProjectedCellShapeAndBodyPreserved = {
+    expr =
+      let
+        trees =
+          (runDispatch {
+            name = "fw";
+            zones = {
+              lan.interfaces = [ "lan0" ];
+              wan.interfaces = [ "wan0" ];
+            };
+            filters.allow = {
+              from = [ "lan" ];
+              to = [ "wan" ];
+              rule = [ accept ];
+              comment = "filter comment";
+              priority = "first";
+              chain = {
+                hook = "forward";
+                priority = "filter";
+              };
+            };
+            policies.deny = {
+              from = [ "lan" ];
+              to = [ "wan" ];
+              verdict = "drop";
+              comment = "policy comment";
+            };
+            snats.masq = {
+              from = [ "lan" ];
+              to = [ "wan" ];
+              rule.action.masquerade = { };
+              comment = "snat comment";
+              priority = 200;
+            };
+            dnats.fwd = {
+              from = [ "wan" ];
+              rule = {
+                match = [ ];
+                action.redirect.port = 80;
+              };
+              comment = "dnat comment";
+              priority = 50;
+            };
+            sroutes.sr = {
+              from = [ "lan" ];
+              rule = [ (mangle meta.mark 1) ];
+              comment = "sroute comment";
+              priority = 250;
+            };
+            droutes.dr = {
+              to = [ "wan" ];
+              rule = [ (mangle meta.mark 2) ];
+              comment = "droute comment";
+              priority = 250;
+            };
+          }).dispatchTrees;
+
+        forwardSub = trees."forward-at-filter".subChains."forward-at-filter__lan-TO-wan";
+        filterCell = builtins.head forwardSub.preChildCells;
+        policyCell = builtins.head forwardSub.postChildCells;
+        snatCell =
+          builtins.head
+            trees."postrouting-at-srcnat".subChains."postrouting-at-srcnat__lan-TO-wan".postChildCells;
+        dnatCell =
+          builtins.head
+            trees."prerouting-at-dstnat".subChains."prerouting-at-dstnat__wan".preChildCells;
+        srouteCell =
+          builtins.head
+            trees."prerouting-at-mangle".subChains."prerouting-at-mangle__lan".postChildCells;
+        drouteCell =
+          builtins.head
+            trees."output-at-mangle".subChains."output-at-mangle__wan".postChildCells;
+      in
+      {
+        keys = {
+          filter = builtins.attrNames filterCell;
+          policy = builtins.attrNames policyCell;
+          snat = builtins.attrNames snatCell;
+          dnat = builtins.attrNames dnatCell;
+          sroute = builtins.attrNames srouteCell;
+          droute = builtins.attrNames drouteCell;
+        };
+        bodies = {
+          filter = {
+            inherit (filterCell) comment group name;
+            ruleIsList = builtins.isList filterCell.rule;
+          };
+          policy = {
+            inherit (policyCell)
+              comment
+              group
+              name
+              verdict
+              ;
+          };
+          snat = {
+            inherit (snatCell) comment group name;
+            hasAction = snatCell.rule ? action;
+          };
+          dnat = {
+            inherit (dnatCell) comment group name;
+            hasAction = dnatCell.rule ? action;
+          };
+          sroute = {
+            inherit (srouteCell) comment group name;
+            ruleIsList = builtins.isList srouteCell.rule;
+          };
+          droute = {
+            inherit (drouteCell) comment group name;
+            ruleIsList = builtins.isList drouteCell.rule;
+          };
+        };
+      };
+    expected = {
+      keys = {
+        filter = [
+          "comment"
+          "group"
+          "name"
+          "rule"
+        ];
+        policy = [
+          "comment"
+          "group"
+          "name"
+          "verdict"
+        ];
+        snat = [
+          "comment"
+          "group"
+          "name"
+          "rule"
+        ];
+        dnat = [
+          "comment"
+          "group"
+          "name"
+          "rule"
+        ];
+        sroute = [
+          "comment"
+          "group"
+          "name"
+          "rule"
+        ];
+        droute = [
+          "comment"
+          "group"
+          "name"
+          "rule"
+        ];
+      };
+      bodies = {
+        filter = {
+          comment = "filter comment";
+          group = "filters";
+          name = "allow";
+          ruleIsList = true;
+        };
+        policy = {
+          comment = "policy comment";
+          group = "policies";
+          name = "deny";
+          verdict = "drop";
+        };
+        snat = {
+          comment = "snat comment";
+          group = "snats";
+          name = "masq";
+          hasAction = true;
+        };
+        dnat = {
+          comment = "dnat comment";
+          group = "dnats";
+          name = "fwd";
+          hasAction = true;
+        };
+        sroute = {
+          comment = "sroute comment";
+          group = "sroutes";
+          name = "sr";
+          ruleIsList = true;
+        };
+        droute = {
+          comment = "droute comment";
+          group = "droutes";
+          name = "dr";
+          ruleIsList = true;
+        };
+      };
+    };
+  };
+
+  # ===== dispatchTable — deterministic (priority, name, group) tiebreaker =====
+
+  testDispatchGroupTiebreaker = {
+    # When two groups share a sub-chain via chain override with the same
+    # priority and entry name, `group` breaks ties deterministically
+    # (`filters` < `snats`).
+    expr =
+      let
+        subChain =
+          (runDispatch {
+            name = "fw";
+            zones = {
+              lan.interfaces = [ "lan0" ];
+              wan.interfaces = [ "wan0" ];
+            };
+            filters = {
+              early = {
+                from = [ "lan" ];
+                to = [ "wan" ];
+                rule = [ accept ];
+                priority = 50;
+              };
+              shared = {
+                from = [ "lan" ];
+                to = [ "wan" ];
+                rule = [ accept ];
+                priority = 200;
+              };
+            };
+            snats = {
+              early = {
+                from = [ "lan" ];
+                to = [ "wan" ];
+                rule.action.masquerade = { };
+                priority = 50;
+                chain = {
+                  hook = "forward";
+                  priority = "filter";
+                };
+              };
+              shared = {
+                from = [ "lan" ];
+                to = [ "wan" ];
+                rule.action.masquerade = { };
+                priority = 200;
+                chain = {
+                  hook = "forward";
+                  priority = "filter";
+                };
+              };
+            };
+          }).dispatchTrees."forward-at-filter".subChains."forward-at-filter__lan-TO-wan";
+        tag = map (c: "${c.group}.${c.name}");
+      in
+      {
+        pre = tag subChain.preChildCells;
+        post = tag subChain.postChildCells;
+      };
+    expected = {
+      pre = [
+        "filters.early"
+        "snats.early"
+      ];
+      post = [
+        "filters.shared"
+        "snats.shared"
+      ];
     };
   };
 }

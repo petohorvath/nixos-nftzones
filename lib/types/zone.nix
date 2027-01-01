@@ -26,7 +26,7 @@
                             statements at evalModules time — those
                             would silently change dispatch semantics.
                             Consumed by Phase 1's matchability checks
-                            and Phase 4's `mkDirectionVariants`.
+                            and Phase 3's `directionVariants`.
     - `zoneMatchOverrideSide` — one side of `zoneMatchOverride`: the
                             four nullable sections above.
 

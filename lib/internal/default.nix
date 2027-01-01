@@ -3,13 +3,14 @@ let
   /*
     Three-layer module hierarchy:
 
-      base       — leaf helpers (compatibility, zone, entry, priority,
-                   node, refs, placement); only zone and placement
-                   depend on another leaf, compatibility.
+      base       — leaf helpers (compatibility, zone, node, refs,
+                   placement); only zone and placement depend on
+                   another leaf, compatibility.
       withPhases — leaves + per-phase orchestrators (normalize,
-                   expand, dispatch, emit); each phase consumes
-                   `base` as its `internal` arg.
-      compile    — top-level orchestrator that pipes Phase 1-4
+                   dispatch, emit); `normalize` and `emit` consume
+                   `base` as their `internal` arg, and `dispatch`
+                   takes `{ placement; zone; }`.
+      compile    — top-level orchestrator that pipes Phase 1-3
                    together; consumes `withPhases`.
 
     Each higher layer's import passes the appropriate lower layer
@@ -21,8 +22,6 @@ let
     inherit inputs;
     internal = { inherit compatibility; };
   };
-  entry = import ./entry.nix { inherit inputs; };
-  priority = import ./priority.nix { inherit inputs; };
   node = import ./node.nix { inherit inputs; };
   refs = import ./refs.nix { inherit inputs; };
   placement = import ./placement.nix {
@@ -33,10 +32,8 @@ let
   base = {
     inherit
       compatibility
-      entry
       node
       placement
-      priority
       refs
       zone
       ;
@@ -47,14 +44,11 @@ let
     internal = base;
   };
 
-  expand = import ./expand.nix {
-    inherit inputs;
-    internal = base;
-  };
-
   dispatch = import ./dispatch.nix {
     inherit inputs;
-    internal = base;
+    internal = {
+      inherit placement zone;
+    };
   };
 
   emit = import ./emit.nix {
@@ -66,7 +60,6 @@ let
     inherit
       dispatch
       emit
-      expand
       normalize
       ;
   };

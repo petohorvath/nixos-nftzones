@@ -709,7 +709,7 @@ in
     };
   };
 
-  # The localZone sentinel is never declared, and Phase 4 emits no
+  # The localZone sentinel is never declared, and Phase 3 emits no
   # match for its side.
   testZoneMatchableSkipsLocalZone = {
     expr = diagnosticsFor {

@@ -1,8 +1,7 @@
 /*
   Unit tests for what Phase 1 computes for later phases: node
-  lowering, wildcard expansion and priority resolution, read through
-  the `ctx` keys `normalizeTable` hands Phase 2 (`zoneMembership`,
-  `expandedGroups`, `resolvedPriorities`).
+  lowering and wildcard expansion, read through the `ctx` keys
+  `normalizeTable` hands Phase 2 (`zoneMembership`, `expandedGroups`).
 
   Zone-reference collection and the in-scope zone names leave no such
   key; their tests observe them through `zoneRefUnknown` Diagnostics.
@@ -209,7 +208,6 @@ in
     });
     expected = [
       "expandedGroups"
-      "resolvedPriorities"
       "zoneMembership"
     ];
   };
@@ -374,97 +372,6 @@ in
         "y"
         "host"
       ];
-    };
-  };
-
-  # ===== Priority resolution, through resolvedPriorities =====
-
-  # Policies carry no priority: they are tail rules. Phase 3 relies on
-  # `cell ? priority` to tell them apart.
-  testPriorityResolutionEmptyGroupsWithoutPolicies = {
-    expr = (ctxFor { }).resolvedPriorities;
-    expected = {
-      dnats = { };
-      droutes = { };
-      filters = { };
-      snats = { };
-      sroutes = { };
-    };
-  };
-
-  testPriorityResolutionResolvesEverySymbol = {
-    expr =
-      (ctxFor {
-        zones.lan.interfaces = [ "lan0" ];
-        filters =
-          builtins.mapAttrs
-            (_: priority: {
-              from = [ "lan" ];
-              to = [ "local" ];
-              rule = [ dsl.accept ];
-              inherit priority;
-            })
-            {
-              f-first = "first";
-              f-pre = "preDispatch";
-              f-post = "postDispatch";
-              f-default = "default";
-              f-last = "last";
-              f-int = 250;
-            };
-      }).resolvedPriorities.filters;
-    expected = {
-      f-first = 1;
-      f-pre = 50;
-      f-post = 100;
-      f-default = 500;
-      f-last = 999;
-      f-int = 250;
-    };
-  };
-
-  testPriorityResolutionCoversEveryPriorityGroup = {
-    expr =
-      (ctxFor {
-        zones.lan.interfaces = [ "lan0" ];
-        zones.wan.interfaces = [ "wan0" ];
-        filters.f = {
-          from = [ "lan" ];
-          to = [ "wan" ];
-          priority = "first";
-          rule = [ dsl.accept ];
-        };
-        snats.s = {
-          from = [ "lan" ];
-          to = [ "wan" ];
-          rule.action.masquerade = { };
-          priority = "default";
-        };
-        dnats.d = {
-          from = [ "wan" ];
-          rule = {
-            match = [ ];
-            action.redirect.port = 22;
-          };
-          priority = "last";
-        };
-        sroutes.sr = {
-          from = [ "lan" ];
-          priority = "preDispatch";
-          rule = [ (dsl.mangle dsl.fields.meta.mark 1) ];
-        };
-        droutes.dr = {
-          to = [ "wan" ];
-          priority = "postDispatch";
-          rule = [ (dsl.mangle dsl.fields.meta.mark 1) ];
-        };
-      }).resolvedPriorities;
-    expected = {
-      filters.f = 1;
-      snats.s = 500;
-      dnats.d = 999;
-      sroutes.sr = 50;
-      droutes.dr = 100;
     };
   };
 

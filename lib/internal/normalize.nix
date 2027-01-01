@@ -2,8 +2,8 @@
   internal/normalize — Phase 1 of the compile pipeline, exposed
   under `nftzones.internal.normalize`.
 
-  Lowers nodes into zones, resolves zone membership, wildcards and
-  priorities, and validates the table's cross-references.
+  Lowers nodes into zones, resolves zone membership and wildcards, and
+  validates the table's cross-references.
 
   Interface: two functions over an evaluated `nftzones.types.table`,
   sharing one private run of the pipeline below.
@@ -14,8 +14,8 @@
     - `normalizeTable` throws once with every error, rendered as
       `[tag] path.joined: message`, or emits each warning the same way
       through `lib.warn`, and returns `{ table; ctx; }` for Phase 2.
-      `ctx` holds only what later phases read: `zoneMembership`,
-      `expandedGroups` and `resolvedPriorities`.
+      `ctx` holds only what later phases read: `zoneMembership` and
+      `expandedGroups`.
 
   Every compute step and validator is private; tests reach them only
   through these two functions.
@@ -32,7 +32,6 @@
         ↓ computeZoneMembership         ctx.zoneMembership
         ↓ collectAllZoneNames           ctx.allZoneNames
         ↓ expandWildcardZones           ctx.expandedGroups
-        ↓ resolvePriorities             ctx.resolvedPriorities
         ↓ collectZoneRefs               ctx.zoneRefs
         ↓ checkParentRefs               ctx.errors   (appends)
         ↓ checkParentCycles             ctx.errors   (appends)
@@ -125,9 +124,9 @@ let
   # Rule-bearing groups paired with the direction fields each one
   # carries (`from` and/or `to`). Single source of truth for the
   # per-group direction config — `expandWildcardZones`,
-  # `resolvePriorities`, `checkChainOverridePlacement`,
-  # `checkWildcardZoneMix`, and `keyedNameGroups` consume it, so a new
-  # group means updating this one constant.
+  # `checkChainOverridePlacement`, `checkWildcardZoneMix`, and
+  # `keyedNameGroups` consume it, so a new group means updating this
+  # one constant.
   groupDirections = {
     filters = [
       "from"
@@ -314,7 +313,7 @@ let
     `description` in step with its `zones`.
 
     From-side wildcard expands to root zones (plus the local zone)
-    only: descendants receive traffic via parent dispatch (Phase 4
+    only: descendants receive traffic via parent dispatch (Phase 3
     emits child sub-chain jumps inside each parent's sub-chain).
     Expanding to every zone would emit redundant cells in every
     leaf (ADR-0007).
@@ -365,26 +364,6 @@ let
       inherit table;
       ctx = ctx // {
         inherit expandedGroups;
-      };
-    };
-
-  resolvePriorities =
-    { table, ctx }:
-    let
-      inherit (internal.priority) resolvePriority;
-
-      resolveGroup = lib.mapAttrs (_: entry: resolvePriority entry.priority);
-
-      # Every group except policies — policies have no `priority`
-      # field (they're tail rules with implicit `last` priority).
-      priorityGroups = lib.removeAttrs groupDirections [ "policies" ];
-
-      resolvedPriorities = lib.mapAttrs (group: _: resolveGroup table.${group}) priorityGroups;
-    in
-    {
-      inherit table;
-      ctx = ctx // {
-        inherit resolvedPriorities;
       };
     };
 
@@ -527,7 +506,7 @@ let
         `hooksByChainType.nat`).
 
     `internal.placement` owns entry-level placement analysis and
-    Phase 3's cell placement. This validator classifies its
+    Phase 2's cell placement. This validator classifies its
     results and attaches entry names to the aggregated errors.
   */
   checkChainPlacement =
@@ -598,7 +577,7 @@ let
   /*
     Warn (don't error) when `settings.rpfilter = true` and a user
     override at `(prerouting, raw)` already claims the slot.
-    Phase 4 keeps the user's chain intact and skips synthesizing
+    Phase 3 keeps the user's chain intact and skips synthesizing
     the rpfilter chain — without this warning, the rpfilter rule
     would silently disappear and the user would have no signal
     that their override took precedence.
@@ -1416,7 +1395,7 @@ let
 
       /*
         Zone-derived set names resolved in `ctx.zoneMembership.sets` by
-        `computeZoneMembership`, also consumed by Phase 4 emit's
+        `computeZoneMembership`, also consumed by Phase 3 emit's
         `assembleOutput`.
 
         Collisions between `objects.sets.<name>` and zone-derived
@@ -1709,7 +1688,6 @@ let
       computeZoneMembership
       collectAllZoneNames
       expandWildcardZones
-      resolvePriorities
       collectZoneRefs
       # Validators — every phase below appends Diagnostics to
       # ctx.errors (or ctx.warnings); none short-circuits.
@@ -1774,8 +1752,7 @@ let
 
     Takes an evaluated `nftzones.types.table` value. Returns
     `{ table; ctx; }`: `table` untouched, and `ctx` holding only what
-    later phases read (`zoneMembership`, `expandedGroups`,
-    `resolvedPriorities`).
+    later phases read (`zoneMembership` and `expandedGroups`).
   */
   normalizeTable =
     table:
@@ -1793,7 +1770,7 @@ let
       withWarnings {
         inherit table;
         ctx = {
-          inherit (final.ctx) expandedGroups resolvedPriorities zoneMembership;
+          inherit (final.ctx) expandedGroups zoneMembership;
         };
       }
     else

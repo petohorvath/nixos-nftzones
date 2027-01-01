@@ -1,12 +1,12 @@
 /*
-  internal/emit — Phase 4 of the compile pipeline.
+  internal/emit — Phase 3 of the compile pipeline.
 
   Builds nftables base chains, per-pair sub-chains and table output
   with nftypes DSL builders. Zone semantics come from the resolved
   `ctx.zoneMembership` value produced in Phase 1. Emit supplies only
   the hook, direction and zone name when requesting match variants.
 
-  Renders the dispatch trees from Phase 3 (`ctx.dispatchTrees`). The
+  Renders the dispatch trees from Phase 2 (`ctx.dispatchTrees`). The
   tree decides which sub-chains exist, which the base chain jumps to,
   and which a parent jumps to; emit only turns those decisions into
   rules. Each sub-chain emits pre-child cells, child jumps, then
@@ -320,7 +320,7 @@ let
       # only when the user hasn't already claimed the slot —
       # Phase 1's `rpfilterChainSuppressed` warning fires when both
       # are set so the user knows their override took precedence.
-      # The key is built via `baseChainNameOf` (same helper Phase 3
+      # The key is built via `baseChainNameOf` (same helper Phase 2
       # uses) so int and symbol priority forms collapse to the same
       # key regardless of which form the user wrote.
       rpfilterBaseChainName = baseChainNameOf family {

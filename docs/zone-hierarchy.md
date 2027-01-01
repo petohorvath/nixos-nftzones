@@ -25,7 +25,7 @@ asymmetric.
 
 Terms such as root zone, child zone, subtree, slot and transparent
 dispatcher are defined in [`GLOSSARY.md`](../GLOSSARY.md), as is the
-**dispatch tree** that Phase 3 (`lib/internal/dispatch.nix`) builds per
+**dispatch tree** that Phase 2 (`lib/internal/dispatch.nix`) builds per
 base chain: the sub-chains that carry cells, plus the transparent
 dispatchers for intermediate parents along each one's parent path, with
 the base chain's root jumps and each parent's children. The rationale

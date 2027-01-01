@@ -819,7 +819,7 @@ in
   };
 
   # A user chain at (prerouting, raw) suppresses the synthesized
-  # rpfilter chain in Phase 4; the warning keeps that from being silent.
+  # rpfilter chain in Phase 3; the warning keeps that from being silent.
   testRpfilterSuppressedByRawPreroutingOverride = {
     expr = diagnosticsFor {
       settings.rpfilter = true;
@@ -1520,7 +1520,7 @@ in
     };
   };
 
-  # Zone-derived sets such as `lan_v4` are synthesized in Phase 4, but
+  # Zone-derived sets such as `lan_v4` are synthesized in Phase 3, but
   # rules may reference them by name.
   testObjectRefsZoneDerivedSetResolves = {
     expr = diagnosticsFor {
