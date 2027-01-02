@@ -197,18 +197,22 @@ let
 
   /*
     Classify a variant (list of match statements) by network-layer
-    family in a single fold: `"ip"` / `"ip6"` if any statement
-    carries that payload protocol, `null` (family-agnostic) for
-    interface-only, extra-only, or empty variants. Used by
-    `mkRootJumpRules` to drop cross-family cartesian-product pairs
-    that nft rejects with "conflicting network layer protocols
-    specified".
+    family: `"ip"` / `"ip6"` if any statement matches a field of that
+    protocol, `null` (family-agnostic) otherwise. Fields of other
+    protocols, such as `ether`, `vlan` or `tcp`, go with either family
+    and do not count. Used by `mkRootJumpRules` to drop cross-family
+    cartesian-product pairs that nft rejects with "conflicting network
+    layer protocols specified".
   */
   variantFamily =
     variant:
-    builtins.foldl' (
-      acc: stmt: if acc != null then acc else stmt.match.left.payload.protocol or null
-    ) null variant;
+    lib.findFirst (
+      protocol:
+      builtins.elem protocol [
+        "ip"
+        "ip6"
+      ]
+    ) null (map (statement: statement.match.left.payload.protocol or null) variant);
 
   /*
     Build the base-chain jumps for one dispatch tree, one per root

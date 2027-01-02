@@ -53,6 +53,7 @@ in
     parent-mixed-sections = import ./scenarios/parent-mixed-sections.nix libraryArgs;
     parent-node-interface-anchor = import ./scenarios/parent-node-interface-anchor.nix libraryArgs;
     parent-override-child-gate = import ./scenarios/parent-override-child-gate.nix libraryArgs;
+    parent-payload-child-gate = import ./scenarios/parent-payload-child-gate.nix libraryArgs;
     parent-policy-precedence = import ./scenarios/parent-policy-precedence.nix libraryArgs;
     parent-priorities = import ./scenarios/parent-priorities.nix libraryArgs;
     parent-transitive-sets = import ./scenarios/parent-transitive-sets.nix libraryArgs;
