@@ -362,9 +362,9 @@ The auto paths in the table use the zone's own elements. Where those differ from
 
 **Membership.** A zone's gate matches the zone's own membership or the effective membership of any descendant, recursively. Each member keeps its own sections ANDed together, and members are ORed as separate variants. ANDing one union per axis instead would lose which zone contributed what: with `lan = lan0` and a child `guest = guest0 AND 192.168.50.0/24`, an IPv6 packet on `guest0` is in neither zone, yet `iifname @lan_iifs` would let it into `lan`'s rules.
 
-**Interface anchoring.** A member without an interface match of its own takes the nearest ancestor's own interface match, wherever the hook can match interfaces. Without it, an address-only node under an interface zone would match on source address alone, and a host on another interface could forge that address to reach the zone's rules. The search runs up to the root, so the child's own jump keeps the interface match too. This holds on both sides: a destination node matches only packets that leave through its ancestor's interface.
+**Interface anchoring.** A member without an interface match of its own takes the nearest ancestor's own interface match, wherever the hook can match interfaces. Without it, an address-only node under an interface zone would match on source address alone, and a host on another interface could forge that address to reach the zone's rules. The search runs up to the root, so the child's own jump keeps the interface match too. This holds on both sides: a destination node matches only packets that leave through its ancestor's interface. Droutes are the exception (`inheritInterfaces = false`): at output, `oifname` is the interface chosen before the droute's mark reroutes the packet, so a droute toward a zone without interfaces matches by address alone.
 
-Pinned by the `parent-*-gate`, `parent-interface-child-of-mixed`, `parent-node-interface-anchor`, `parent-to-interface-anchor` and `parent-mixed-sections*` scenario tests.
+Pinned by the `parent-*-gate`, `parent-interface-child-of-mixed`, `parent-node-interface-anchor`, `parent-to-interface-anchor`, `parent-to-droute-address` and `parent-mixed-sections*` scenario tests.
 
 > Note — _section_ here is unrelated to the _slot_ concept defined in the glossary. Slots (`preChildCells` / `postChildCells`) are Phase 2 cell placements within a sub-chain; override sections are per-direction match-clause containers within `matchOverride`. Different concepts, same generic vocabulary; they never appear together in code.
 
@@ -425,7 +425,7 @@ Helper signatures:
 ```nix
 zoneMembership = internal.zone.resolveMembership { zones; localZone; };
   # zones: declared zones plus lowered nodes
-zoneMembership.directionVariants { hook; direction; zoneName; }
+zoneMembership.directionVariants { hook; direction; zoneName; inheritInterfaces ? true; }
   # -> list of DSL statement lists; null -> [ [ ] ];
   #    localZone -> the hook's host match, or [ ] where none can match
 

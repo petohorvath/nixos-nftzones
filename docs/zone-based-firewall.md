@@ -243,6 +243,8 @@ droutes.lan-via-vpn = {
 };
 ```
 
+A droute sees the interface that routing chose before its mark takes effect. Key its zone on addresses: a node or child zone without interfaces is matched by address alone, even under a zone with interfaces, while a zone with interfaces of its own matches only traffic already routed to them.
+
 ## Zones beyond interfaces and CIDRs
 
 The standard zone model expresses membership as "this set of interfaces plus this set of CIDRs". For zones whose membership is defined differently — fwmark-tagged traffic, VLAN-id-bound flows, cgroup-classified packets — the `matchOverride` field provides per-direction, per-section overrides:

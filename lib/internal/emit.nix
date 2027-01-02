@@ -232,13 +232,7 @@ let
       };
 
       variantsOf =
-        direction: zoneName:
-        map tagFamily (
-          zoneMembership.directionVariants {
-            inherit (tree) hook;
-            inherit direction zoneName;
-          }
-        );
+        args: map tagFamily (zoneMembership.directionVariants ({ inherit (tree) hook; } // args));
 
       mkJumpsForRoot =
         subChainName:
@@ -247,8 +241,17 @@ let
         in
         lib.pipe
           {
-            from = variantsOf "from" (subChain.from or null);
-            to = variantsOf "to" (subChain.to or null);
+            from = variantsOf {
+              direction = "from";
+              zoneName = subChain.from or null;
+            };
+            # A droute (no `from`) runs before its mark reroutes the
+            # packet, so the output interface is not the final one yet.
+            to = variantsOf {
+              direction = "to";
+              zoneName = subChain.to or null;
+              inheritInterfaces = subChain ? from;
+            };
           }
           [
             lib.cartesianProduct

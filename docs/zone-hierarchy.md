@@ -39,7 +39,7 @@ and rejected alternatives are recorded in
 
 ### Dispatch model
 
-A child zone is a **refinement** of its parent: anything that matches the child also matches the parent. Each zone's gate matches its own membership or the effective membership of each descendant recursively, keeping each member's interface, address and `matchOverride` constraints ANDed together. A descendant without its own interface match keeps its nearest ancestor's own interface match wherever the hook can match interfaces, both inside enclosing parent gates and in its own jump, so packets from another interface cannot forge the descendant's address to enter its rules, and packets that leave through another interface are not toward the descendant. Only the interface match carries over: an ancestor's `extra` or address clauses, such as a required mark, do not restrict its descendants.
+A child zone is a **refinement** of its parent: anything that matches the child also matches the parent. Each zone's gate matches its own membership or the effective membership of each descendant recursively, keeping each member's interface, address and `matchOverride` constraints ANDed together. A descendant without its own interface match keeps its nearest ancestor's own interface match wherever the hook can match interfaces, both inside enclosing parent gates and in its own jump, so packets from another interface cannot forge the descendant's address to enter its rules, and packets that leave through another interface are not toward the descendant (droutes excepted, see below). Only the interface match carries over: an ancestor's `extra` or address clauses, such as a required mark, do not restrict its descendants.
 
 Each zone's auto-generated `_iifs` / `_v4` / `_v6` sets still transitively include every descendant's interfaces and CIDRs so rule bodies can reference them (ADR-0004). Wherever those transitive sets already express an exact gate for a subtree, dispatch uses them directly; otherwise the compiler emits on-demand `_OWN_iifs` / `_OWN_v4` / `_OWN_v6` sets for members whose own elements differ from their transitive set ([ADR-0014](adr/0014-own-only-zone-sets-for-composite-gates.md)).
 
@@ -82,7 +82,8 @@ Further points:
 
 - Different sources run in name order. So do unrelated destination trees of one source, by the name of each tree's root zone.
 - The destination decides before the source: for a node `laptop` in `vpn`, `vpn → nas` runs before `laptop → lan`.
-- Droutes have no source and only set marks. The last write wins, so the most specific destination runs last.
+- Droutes have no source and only set marks. The last write wins, so the most specific destination runs last. A droute toward a zone without interfaces matches by address alone, because its mark can still change the interface the packet leaves through.
+- An early entry that changes a mark can take the packet out of a zone whose `matchOverride` matches that mark. The source's other entries toward the same parent destination then no longer apply to it, because the zones are matched again after the early sub-chain.
 
 ### Priority cutoff
 

@@ -21,7 +21,8 @@
                            sections ANDed together, ORed recursively
                            with each descendant's effective membership,
                            with interface-less descendants anchored to
-                           their nearest ancestor's own interface match;
+                           their nearest ancestor's own interface match
+                           unless the caller opts out (droutes);
     crossAxisPairs       — unrelated, anchored zones split across the
                            effective interface/address axes.
 
@@ -562,18 +563,21 @@ let
         else
           null;
 
-      # Resolve one declared zone's gate. A zone without an interface
-      # match anchors to its nearest strict ancestor that has one.
+      # Resolve one declared zone's gate. With `inheritInterfaces`, a
+      # zone without an interface match anchors to its nearest strict
+      # ancestor that has one.
       resolveZoneGate =
         {
           direction,
+          inheritInterfaces,
           interfaceIsAvailable,
           zoneName,
         }:
         let
-          initialAnchor = lib.findFirst (section: section.statements != [ ]) emptyClause (
-            map (ancestor: (ownSectionsFor direction ancestor).interfaces) (ancestorsOf zoneName)
+          ancestorInterfaces = map (ancestor: (ownSectionsFor direction ancestor).interfaces) (
+            lib.optionals inheritInterfaces (ancestorsOf zoneName)
           );
+          initialAnchor = lib.findFirst (section: section.statements != [ ]) emptyClause ancestorInterfaces;
 
           entriesOf =
             visited: anchor: current:
@@ -600,21 +604,40 @@ let
         };
 
       # Every declared zone's gate per direction, for hooks that can
-      # match the direction's interface field and hooks that cannot.
+      # match the direction's interface field, with and without the
+      # ancestors' interface match, and for hooks that cannot.
       # Resolved up front so `sets` can include the own-only sets the
       # gates use.
       gatesByDirection = lib.genAttrs [ "from" "to" ] (
         direction:
         let
           gatesFor =
-            interfaceIsAvailable:
+            { inheritInterfaces, interfaceIsAvailable }:
             lib.mapAttrs (
-              zoneName: _: resolveZoneGate { inherit direction interfaceIsAvailable zoneName; }
+              zoneName: _:
+              resolveZoneGate {
+                inherit
+                  direction
+                  inheritInterfaces
+                  interfaceIsAvailable
+                  zoneName
+                  ;
+              }
             ) zones;
         in
         {
-          withInterfaces = gatesFor true;
-          withoutInterfaces = gatesFor false;
+          withInterfaces = gatesFor {
+            inheritInterfaces = true;
+            interfaceIsAvailable = true;
+          };
+          withOwnInterfaces = gatesFor {
+            inheritInterfaces = false;
+            interfaceIsAvailable = true;
+          };
+          withoutInterfaces = gatesFor {
+            inheritInterfaces = false;
+            interfaceIsAvailable = false;
+          };
         }
       );
 
@@ -662,11 +685,18 @@ let
         || active ? extra
         || (interfaceAvailable hook direction && (active ? interfaces || (zone.interfaces or [ ]) != [ ]));
 
+      /*
+        The match clauses of one zone at a hook, one per OR branch. Pass
+        `inheritInterfaces = false` where the interface the hook sees is
+        not the one the packet ends up using, so that a zone without an
+        interface match does not take its ancestor's.
+      */
       directionVariants =
         {
           zoneName,
           hook,
           direction,
+          inheritInterfaces ? true,
         }:
         if zoneName == null || zoneName == localZone then
           specialDirectionVariants {
@@ -680,9 +710,15 @@ let
         else
           let
             gates = gatesByDirection.${direction};
+            gatesAtHook =
+              if !interfaceAvailable hook direction then
+                gates.withoutInterfaces
+              else if inheritInterfaces then
+                gates.withInterfaces
+              else
+                gates.withOwnInterfaces;
           in
-          (if interfaceAvailable hook direction then gates.withInterfaces else gates.withoutInterfaces)
-          .${zoneName}.variants;
+          gatesAtHook.${zoneName}.variants;
 
       # This warning model uses raw fields only, ignoring overrides.
       # Parenting signals an intentional refinement. A zone's axes
