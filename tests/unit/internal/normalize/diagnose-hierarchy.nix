@@ -915,7 +915,8 @@ in
     };
   };
 
-  # Only `<zone>_{iifs,v4,v6}` names are generated.
+  # Only `<zone>_{iifs,v4,v6}` and `<zone>_OWN_{iifs,v4,v6}` names
+  # are generated; unrelated suffixes do not collide.
   testSetNameUnrelatedToZoneSetsReportsNothing = {
     expr = diagnosticsFor {
       zones.lan = {
@@ -923,6 +924,66 @@ in
         cidrs = [ "10.0.0.0/24" ];
       };
       objects.sets.lan_other.type = "ipv4_addr";
+    };
+    expected = clean;
+  };
+
+  # When a parent's gate cannot use its transitive set directly, its
+  # generated `<zone>_OWN_*` set also participates in collision checks.
+  testSetNameCollisionWithOwnZoneSet = {
+    expr = diagnosticsFor {
+      zones = {
+        lan = {
+          interfaces = [ "lan0" ];
+          cidrs = [ "10.0.0.0/24" ];
+        };
+        guest = {
+          parent = "lan";
+          interfaces = [ "guest0" ];
+          cidrs = [ "192.168.50.0/24" ];
+        };
+      };
+      objects.sets = {
+        lan_OWN_iifs.type = "ifname";
+        lan_OWN_v4.type = "ipv4_addr";
+      };
+    };
+    expected = {
+      errors = [
+        {
+          tag = "setNameCollision";
+          path = [
+            "objects"
+            "sets"
+            "lan_OWN_iifs"
+          ];
+        }
+        {
+          tag = "setNameCollision";
+          path = [
+            "objects"
+            "sets"
+            "lan_OWN_v4"
+          ];
+        }
+      ];
+      warnings = [ ];
+    };
+  };
+
+  # A zone literally named `lan_own` cannot collide with `lan_OWN_iifs`
+  # because zone names are lowercase and the own-only marker is uppercase.
+  testSetNameOwnZoneDoesNotCollideWithLowercaseZoneName = {
+    expr = diagnosticsFor {
+      zones = {
+        lan.interfaces = [ "lan0" ];
+        guest = {
+          parent = "lan";
+          interfaces = [ "guest0" ];
+          cidrs = [ "192.168.50.0/24" ];
+        };
+        lan_own.interfaces = [ "own0" ];
+      };
     };
     expected = clean;
   };

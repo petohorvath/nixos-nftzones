@@ -7,8 +7,8 @@
   by `iifname @lan_iifs` alone (the node's traffic arrives on the
   parent's interface and rides the same gate), and the node
   refines *inside* the parent's pair chain via a child-dispatch
-  jump on its own `@web_v4` set, with the parent's rules as
-  fallback.
+  jump keeping the parent's `@lan_iifs` alongside its own `@web_v4`
+  set, with the parent's rules as fallback.
 
   Regression guard for the cross-family narrowing bug: the
   descendant-only `lan_v4` union set used to be ANDed into the
@@ -75,8 +75,9 @@ in
       ];
     }
     {
-      description = "node refines inside the parent's pair chain: child-dispatch jump on the node's own v4 set";
+      description = "node refines inside the parent's pair chain: child-dispatch jump keeps the parent's interface match alongside its own v4 set";
       expr = builtins.elem [
+        (inSet meta.iifname (expr.setRef "lan_iifs"))
         (inSet ip.saddr (expr.setRef "web_v4"))
         (jump "input-at-filter__web-TO-local")
       ] compiled.table.chains."input-at-filter__lan-TO-local".rules;

@@ -119,14 +119,14 @@ Lowered nodes merge with the declared zones into one zone namespace, which the r
 
 After node lowering, Phase 1 calls `internal.zone.resolveMembership { zones; localZone; family; }` once over the merged namespace. The resulting `ctx.zoneMembership` is the shared interface used by validation and emission. Callers supply zone names, sides or dispatch contexts; they never pair declarations with separately fabricated sets.
 
-- `sets` and `setOwners` describe generated transitive sets and their provenance.
+- `sets` and `setOwners` describe generated sets and their provenance: the transitive sets, plus the own-only sets some gate references (§3.1).
 - `childrenOf`, `rootZoneNames`, `ancestorsOf` and `related` answer hierarchy questions.
 - `activeOverrides` returns the contributing sections for reference validation.
 - `hasOwnMatch` and `reachableAt` validate a zone's own declarations and overrides, excluding descendants.
-- `directionVariants` produces dispatch clauses with hook visibility and own/descendant composition handled internally.
+- `directionVariants` produces dispatch clauses with hook visibility, descendant membership and ancestor interface anchoring handled internally.
 - `crossAxisPairs` identifies unrelated, anchored zones split across effective from-side axes. It retains the warning's accepted to-side and sibling residuals, ignores overrides, and excludes unanchored grouping zones.
 
-Own, descendant and ancestor meanings stay distinct: an empty grouping zone can carry a synthetic dispatcher and transitive sets while remaining invalid as a direct rule reference. Ancestor gates affect the from-side path; ancestor content is never copied down into a child's sets.
+Own, descendant and ancestor meanings stay distinct: an empty grouping zone can carry a synthetic dispatcher and transitive sets while remaining invalid as a direct rule reference. Ancestor gates affect the from-side path, and a from-side zone without an interface match repeats its nearest ancestor's in its own gate; ancestor content is never copied down into a child's sets.
 
 ### 1.2 Wildcard resolution
 
@@ -277,7 +277,9 @@ For each zone, generate up to three sets:
 - `<name>_v4` — `type ipv4_addr; flags interval` of v4 CIDRs (coalesced by `libnet.cidr.summarize`).
 - `<name>_v6` — `type ipv6_addr; flags interval` of v6 CIDRs (coalesced by `libnet.cidr.summarize`).
 
-Each set carries the union of the zone's own interfaces/CIDRs **plus every descendant's, transitively**. A child zone is a refinement of its parent, so anything that matches the child must also match the parent's base-chain dispatch jump (the child is reached from there via the parent's child-dispatch sub-rule). Within one family the union only ever widens the parent's match (OR inside the set); a set whose content comes **only** from descendants must not be ANDed into the parent's own gate, which is why jump construction classifies each section by own-ness (§3.4) — adding a descendant never shrinks what an ancestor matches. CIDR sets are coalesced at compile time: exact duplicates collapse, subset overlaps drop (descendant `10.0.0.5/32` inside parent `10.0.0.0/24` → just `10.0.0.0/24`), and adjacent sibling prefixes fuse (`10.0.0.0/24` + `10.0.1.0/24` → `10.0.0.0/23`). The rendered set matches the live kernel state without relying on the kernel-side `auto-merge` flag. Empty sets are skipped. Per-direction match expressions used by jumps are constructed by `zoneMembership.directionVariants` from these set names.
+Each set carries the union of the zone's own interfaces/CIDRs **plus every descendant's, transitively**. A child zone is a refinement of its parent, so anything that matches the child must also match the parent's base-chain dispatch jump (the child is reached from there via the parent's child-dispatch sub-rule). The union records which interfaces and CIDRs the subtree covers, but not which zone contributed which, so ANDing two of these sets is exact only for some subtrees (§3.4). CIDR sets are coalesced at compile time: exact duplicates collapse, subset overlaps drop (descendant `10.0.0.5/32` inside parent `10.0.0.0/24` → just `10.0.0.0/24`), and adjacent sibling prefixes fuse (`10.0.0.0/24` + `10.0.1.0/24` → `10.0.0.0/23`). The rendered set matches the live kernel state without relying on the kernel-side `auto-merge` flag. Empty sets are skipped. Per-direction match expressions used by jumps are constructed by `zoneMembership.directionVariants` from these set names.
+
+Where a gate needs a zone's own elements and the transitive set holds more, the zone also gets `<name>_OWN_iifs`, `<name>_OWN_v4` or `<name>_OWN_v6` with its own elements only ([ADR-0014](adr/0014-own-only-zone-sets-for-composite-gates.md)). Only own-only sets that some gate references are generated. They take part in the `setNameCollision` check like the transitive sets.
 
 ### 3.2 Base chains
 
@@ -346,40 +348,43 @@ A section "contributes" when it's non-null AND non-empty. Empty list (`[ ]`) and
 
 The `interfaces` section is **hook-gated**: dropped when the relevant `iifname` / `oifname` field isn't valid at the hook (defense; Phase 1's `chainOverrideUnreachable` check should have caught it). The other sections are hook-agnostic.
 
-**Own-ness.** The auto-path sets are transitive unions (§3.1), so each section is additionally classified as **own** (anchored by the zone's raw `interfaces` / `cidrs` as classified privately by the zone module, or by an active override — overrides are own by definition) vs **inherited** (present in the union set only through descendants). Only own sections AND together. An inherited section ANDed into the gate would narrow the ancestor's dispatch to just the descendant's traffic — e.g. an address-only node under an interface-only zone would turn the zone's `iifname @<zone>_iifs` gate into `iifname @<zone>_iifs ip saddr @<zone>_v4`, cutting off every other host in the zone. Inherited sections widen the gate instead: inherited v4/v6 each become one extra OR variant behind the own prefix (unless the own gate is interface/extra-only, which is family-agnostic and already covers the subtree), and inherited interfaces become one standalone family-agnostic variant. Pinned by the `parent-mixed-sections` / `parent-mixed-sections-mirror` scenario tests.
+The auto paths in the table use the zone's own elements. Where those differ from the transitive set, the clause names the own-only set (`@<zone>_OWN_iifs` and so on, §3.1).
+
+**Membership.** A zone's gate matches the zone's own membership or the effective membership of any descendant, recursively. Each member keeps its own sections ANDed together, and members are ORed as separate variants. ANDing one union per axis instead would lose which zone contributed what: with `lan = lan0` and a child `guest = guest0 AND 192.168.50.0/24`, an IPv6 packet on `guest0` is in neither zone, yet `iifname @lan_iifs` would let it into `lan`'s rules.
+
+**Interface anchoring.** A member without an interface match of its own takes the nearest ancestor's own interface match, wherever the hook can match interfaces. Without it, an address-only node under an interface zone would match on source address alone, and a host on another interface could forge that address to reach the zone's rules. On the from side the search runs up to the root, so the child's own jump keeps the interface match too. On the to side it stops at the zone the gate belongs to.
+
+Pinned by the `parent-*-gate`, `parent-interface-child-of-mixed`, `parent-node-interface-anchor` and `parent-mixed-sections*` scenario tests.
 
 > Note — _section_ here is unrelated to the _slot_ concept defined in the glossary. Slots (`preChildCells` / `postChildCells`) are Phase 2 cell placements within a sub-chain; override sections are per-direction match-clause containers within `matchOverride`. Different concepts, same generic vocabulary; they never appear together in code.
 
 **Variant construction.**
 
 ```
-prefix    = (ifsAtHook if interfaces own) ++ extraSection
-ownFams   = optional (v4 own  && v4Section ≠ [ ]) (prefix ++ v4Section)
-         ++ optional (v6 own  && v6Section ≠ [ ]) (prefix ++ v6Section)
-inhFams   = optional (v4 inherited && v4Section ≠ [ ]) (prefix ++ v4Section)
-         ++ optional (v6 inherited && v6Section ≠ [ ]) (prefix ++ v6Section)
-inhIfs    = optional (interfaces inherited && ifsAtHook ≠ [ ]) ifsAtHook
-result    = if ownFams ≠ [ ] then ownFams ++ inhFams ++ inhIfs
-            else if prefix ≠ [ ] then [ prefix ]
-            else inhFams ++ inhIfs
+gate(zone, anchor) =
+  transitive sets, if they are exact for the subtree (table below)
+  else own(zone, anchor)
+       ++ gate(child, zone's own interface match or anchor) for each child
+
+own(zone, anchor) =
+  iface    = zone's interfaces section, else anchor   # [ ] if the hook cannot match interfaces
+  prefix   = iface ++ extraSection
+  [ ]                                                  if the zone has no section of its own here
+  one (prefix ++ family section) per own v4/v6 section if it has any
+  [ prefix ]                                           otherwise
 ```
 
-The reachable cases (auto-path only — section-resolution simplified to "no override anywhere"; "inh" = inherited, i.e. present in the union set only through descendants; the empty-zone case below is unreachable in practice because Phase 1 rejects it with `zoneNotMatchable`):
+A variant that only narrows another variant of the same gate is dropped.
 
-| Zone has                      | Variants emitted (per direction)                                          |
-| ----------------------------- | ------------------------------------------------------------------------- |
-| own iface only                | `[[ <ifField> @<zone>_iifs ]]`                                            |
-| own iface + inh v4/v6         | 1 variant — iface only (family-agnostic; the subtree rides the own gate)  |
-| own v4 only                   | `[[ <ipFamily> <addrField> @<zone>_v4 ]]`                                 |
-| own v6 only                   | `[[ ip6 <addrField> @<zone>_v6 ]]`                                        |
-| own v4 + own v6               | 2 variants — one v4, one v6                                               |
-| own iface + own v4            | 1 variant — iface prefix + v4                                             |
-| own iface + own v6            | 1 variant — iface prefix + v6                                             |
-| own iface + own v4 + own v6   | 2 variants — each with iface prefix                                       |
-| own v4 + inh v6               | 2 variants — v4, v6 (no cross-AND)                                        |
-| own v4 + inh iface            | 2 variants — v4; standalone iface (family-agnostic)                       |
-| all inherited (grouping zone) | 1 standalone variant per present section                                  |
-| empty _(unreachable)_         | `[ ]` — defense only; Phase 1 rejects empty zones with `zoneNotMatchable` |
+Without an active override on that side anywhere in the subtree, these subtrees use the transitive sets directly, so they need no own-only set of their own:
+
+| Subtree                                                                                                              | Variants emitted (per direction)                               |
+| -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| zones with interfaces have no CIDRs, and every zone with only CIDRs has an interface-bearing ancestor in the subtree | `[[ <ifField> @<zone>_iifs ]]`                                 |
+| no interfaces, or the hook cannot match them                                                                         | one per family — anchor, if any, + `@<zone>_v4` / `@<zone>_v6` |
+| the zone has interfaces and CIDRs, and no descendant has interfaces                                                  | one per family — `@<zone>_iifs` + `@<zone>_v4` / `@<zone>_v6`  |
+
+Every other subtree expands per member. An empty zone yields `[ ]`; this is a defense only, because Phase 1 rejects empty zones with `zoneNotMatchable`.
 
 Where `<ifField>` is `iifname` (from-direction) or `oifname` (to-direction), and `<addrField>` is `saddr` / `daddr` likewise. With overrides in play, every cell can be replaced by user content; `extra` adds an extra family-agnostic prefix to every variant (e.g. `meta mark @<zone>_marks` for fwmark-defined zone membership).
 

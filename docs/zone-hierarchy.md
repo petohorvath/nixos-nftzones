@@ -38,14 +38,16 @@ and rejected alternatives are recorded in
 
 ### Dispatch model
 
-A child zone is a **refinement** of its parent: anything that matches the child also matches the parent. This is implemented by making each zone's auto-generated `_iifs` / `_v4` / `_v6` sets transitively include every descendant's interfaces / CIDRs, not just the zone's own. The parent's base-chain dispatch jump therefore catches descendant traffic too, and the child-dispatch jump inside the parent's sub-chain routes the packet into the more specific child sub-chain.
+A child zone is a **refinement** of its parent: anything that matches the child also matches the parent. Each zone's gate matches its own membership or the effective membership of each descendant recursively, keeping each member's interface, address and `matchOverride` constraints ANDed together. A descendant without its own interface match keeps its nearest ancestor's own interface match wherever the hook can match interfaces, both inside enclosing parent gates and in its own child-dispatch jump, so packets from another interface cannot forge the descendant's address to enter its rules.
+
+Each zone's auto-generated `_iifs` / `_v4` / `_v6` sets still transitively include every descendant's interfaces and CIDRs so rule bodies can reference them (ADR-0004). Wherever those transitive sets already express an exact gate for a subtree, dispatch uses them directly; otherwise the compiler emits on-demand `_OWN_iifs` / `_OWN_v4` / `_OWN_v6` sets for members whose own elements differ from their transitive set ([ADR-0014](adr/0014-own-only-zone-sets-for-composite-gates.md)).
 
 For each base chain (`<hook>-at-<priority>`):
 
-1. The base chain emits boilerplate (stateful, loopback, rpfilter) plus jumps to root from-zones. Each root's match set (`@<root>_iifs` / `@<root>_v4` / `@<root>_v6`) is the transitive union of the root's subtree.
+1. The base chain emits boilerplate (stateful, loopback, rpfilter) plus jumps to root from-zones. Each root's gate matches the root's own membership or any descendant's effective membership, reusing `@<root>_iifs` / `@<root>_v4` / `@<root>_v6` whenever the transitive sets give an exact gate and emitting per-member jump variants otherwise.
 2. Each parent sub-chain `__<parent>-TO-<to>` contains:
    1. Pre-child cells (priority < 100), sorted by `(priority asc, name asc)`.
-   2. Child-dispatch jumps to `__<child>-TO-<to>` for each direct child whose subtree has content. The match clause re-uses the child's auto-generated `_iifs` / `_v4` / `_v6` (same set refs as everywhere else; sets are transitive). The narrowing is "anywhere in the parent's subtree → anywhere in this specific child's subtree" — both transitive, with the child's being a subset. The child's sub-chain then runs its own child-dispatch to narrow further into grandchildren.
+   2. Child-dispatch jumps to `__<child>-TO-<to>` for each direct child whose subtree has content. The match clause uses the child's own anchored gate (inheriting the nearest ancestor's own interface match when the child declares no interfaces of its own, and recursively covering the child's own descendants). The child's sub-chain then runs its own child-dispatch to narrow further into grandchildren.
    3. Post-child cells (priority >= 100, plus policies as tail rules), sorted by `(priority asc, name asc)` then policies by name.
 3. Leaf sub-chains (zones with no children) carry just `preChildCells ++ postChildCells`.
 4. Intermediate parents with no own cells but with content-bearing descendants emit as transparent dispatchers — just child-jumps.
@@ -63,13 +65,13 @@ descendant traffic, which matches the user mental model of
 
 ### Wildcard expansion
 
-`from = [ "all" ]` expands to root zones (zones with `parent == null`) plus the `localZone` sentinel. Descendant traffic still reaches the wildcard-expanded cells because the root's transitive match set covers it (see Dispatch model above). Expanding to every zone would emit redundant cells in every descendant sub-chain.
+`from = [ "all" ]` expands to root zones (zones with `parent == null`) plus the `localZone` sentinel. Descendant traffic still reaches the wildcard-expanded cells because the root's gate covers every descendant's membership (see Dispatch model above). Expanding to every zone would emit redundant cells in every descendant sub-chain.
 
 `to = [ "all" ]` keeps expanding to every zone (declared zones + localZone), since to-side hierarchy is not modelled.
 
 #### Implications for `settings.chainPolicy`
 
-Before transitive sets, a wildcard `from = [ "all" ]` policy combined with `chainPolicy = "accept"` was a silent fail-open: descendants got no base-chain dispatch jump (their interfaces weren't in any root's set), so they bypassed the wildcard deny entirely and fell through to the chain policy. Transitive sets close that gap — the root's match catches every descendant, so the wildcard policy applies uniformly regardless of `chainPolicy`.
+Before parent gates covered their descendants, a wildcard `from = [ "all" ]` policy combined with `chainPolicy = "accept"` was a silent fail-open: descendants got no base-chain dispatch jump (their interfaces weren't in any root's set), so they bypassed the wildcard deny entirely and fell through to the chain policy. Now the root's gate matches every descendant's membership, so the wildcard policy applies to it regardless of `chainPolicy`. Traffic that is in no zone, such as an address outside a child's CIDRs on the child's interface, still goes to the chain policy.
 
 ### Validation
 
@@ -126,7 +128,7 @@ chain input-at-filter {
 }
 
 chain input-at-filter__dmz-TO-local {
-  ip saddr @web-server_v4 jump input-at-filter__web-server-TO-local
+  iifname @dmz_iifs ip saddr @web-server_v4 jump input-at-filter__web-server-TO-local
   tcp dport 22 limit rate 100/second accept
 }
 
@@ -165,7 +167,7 @@ Per-packet:
   - zone membership resolution, through `resolveMembership`.
   - wildcard expansion: the from-side wildcard expands to roots.
 - `lib/internal/zone.nix`:
-  - `resolveMembership` — owns hierarchy, transitive sets, own matchability,
+  - `resolveMembership` — owns hierarchy, zone sets, own matchability,
     override resolution, hook visibility and direction variants.
 - `lib/internal/placement.nix`:
   - `subChainNameOf` — sub-chain name from a base chain name and

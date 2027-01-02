@@ -885,6 +885,7 @@ in
       rules = [
         [ nftypes.dsl.accept ]
         [
+          (nftypes.dsl.inSet nftypes.dsl.fields.meta.iifname (nftypes.dsl.expr.setRef "dmz_iifs"))
           (nftypes.dsl.inSet nftypes.dsl.fields.ip.saddr (nftypes.dsl.expr.setRef "web-server_v4"))
           (nftypes.dsl.jump "input-at-filter__web-server-TO-local")
         ]
@@ -1534,9 +1535,11 @@ in
       # 2 stateful + 1 loopback + 1 dmz jump (iif AND v4 ANDed in
       # one variant; to-side is localZone → empty variant) = 4.
       baseRulesCount = 4;
-      # One child-dispatch jump (web-server has only v4, not iifs).
+      # One child-dispatch jump: address-only node keeps its nearest
+      # ancestor's interface match alongside its own v4 set.
       dmzRules = [
         [
+          (nftypes.dsl.inSet nftypes.dsl.fields.meta.iifname (nftypes.dsl.expr.setRef "dmz_iifs"))
           (nftypes.dsl.inSet nftypes.dsl.fields.ip.saddr (nftypes.dsl.expr.setRef "web-server_v4"))
           (nftypes.dsl.jump "input-at-filter__web-server-TO-local")
         ]

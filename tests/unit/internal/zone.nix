@@ -832,7 +832,7 @@ in
         };
     expected = [
       [ (nftypes.dsl.inSet nftypes.dsl.fields.ip.saddr (nftypes.dsl.expr.setRef "lan_v4")) ]
-      [ (nftypes.dsl.inSet nftypes.dsl.fields.meta.iifname (nftypes.dsl.expr.setRef "lan_iifs")) ]
+      [ (nftypes.dsl.inSet nftypes.dsl.fields.meta.iifname (nftypes.dsl.expr.setRef "guest_iifs")) ]
     ];
   };
 
@@ -884,8 +884,8 @@ in
           zoneName = "internal";
         };
     expected = [
-      [ (nftypes.dsl.inSet nftypes.dsl.fields.ip.saddr (nftypes.dsl.expr.setRef "internal_v4")) ]
-      [ (nftypes.dsl.inSet nftypes.dsl.fields.meta.iifname (nftypes.dsl.expr.setRef "internal_iifs")) ]
+      [ (nftypes.dsl.inSet nftypes.dsl.fields.meta.iifname (nftypes.dsl.expr.setRef "guest_iifs")) ]
+      [ (nftypes.dsl.inSet nftypes.dsl.fields.ip.saddr (nftypes.dsl.expr.setRef "web_v4")) ]
     ];
   };
 
@@ -1169,6 +1169,172 @@ in
         from = false;
         to = false;
       }
+    ];
+  };
+
+  # Pure interface-only tree collapses to the exact transitive set and
+  # emits no `_OWN_` sets.
+  testMembershipOwnSetsOmittedWhenTransitiveGateIsExact = {
+    expr =
+      let
+        membership = membershipFor {
+          zones = {
+            lan.interfaces = [ "lan0" ];
+            guest = {
+              parent = "lan";
+              interfaces = [ "guest0" ];
+            };
+          };
+        };
+      in
+      {
+        setNames = lib.sort (a: b: a < b) (builtins.attrNames membership.sets);
+        variants = membership.directionVariants {
+          hook = "forward";
+          direction = "from";
+          zoneName = "lan";
+        };
+      };
+    expected = {
+      setNames = [
+        "guest_iifs"
+        "lan_iifs"
+      ];
+      variants = [
+        [ (nftypes.dsl.inSet nftypes.dsl.fields.meta.iifname (expr.setRef "lan_iifs")) ]
+      ];
+    };
+  };
+
+  # Own-only sets carry their owning zone in `setOwners` alongside the
+  # transitive sets, and do not collide with a lowercase `lan_own` zone.
+  testMembershipOwnSetsOwnedAndDisjointFromLowercaseNames = {
+    expr =
+      let
+        membership = membershipFor {
+          zones = {
+            lan = {
+              interfaces = [ "lan0" ];
+              cidrs = [ "10.0.0.0/24" ];
+            };
+            guest = {
+              parent = "lan";
+              interfaces = [ "guest0" ];
+              cidrs = [ "192.168.50.0/24" ];
+            };
+            lan_own.interfaces = [ "own0" ];
+          };
+        };
+      in
+      {
+        inherit (membership) setOwners;
+        lanOwnIifs = membership.sets.lan_OWN_iifs.elements;
+        lanOwnV4 = membership.sets.lan_OWN_v4.elements;
+        lanOwnZoneIifs = membership.sets.lan_own_iifs.elements;
+      };
+    expected = {
+      setOwners = {
+        guest_iifs = "guest";
+        guest_v4 = "guest";
+        lan_OWN_iifs = "lan";
+        lan_OWN_v4 = "lan";
+        lan_iifs = "lan";
+        lan_own_iifs = "lan_own";
+        lan_v4 = "lan";
+      };
+      lanOwnIifs = [ "lan0" ];
+      lanOwnV4 = [ (expr.prefix "10.0.0.0" 24) ];
+      lanOwnZoneIifs = [ "own0" ];
+    };
+  };
+
+  # To-side membership keeps each member's constraints paired and
+  # anchors descendants within the named zone's subtree, without
+  # inheriting interfaces from strict ancestors above the named zone.
+  testMembershipToSideSubtreeAnchoredWithoutStrictAncestorAnchor = {
+    expr =
+      let
+        membership = membershipFor {
+          zones = {
+            corp.interfaces = [ "corp0" ];
+            dmz = {
+              parent = "corp";
+              interfaces = [ "dmz0" ];
+            };
+            guest = {
+              parent = "dmz";
+              interfaces = [ "guest0" ];
+              cidrs = [ "192.168.50.0/24" ];
+            };
+          };
+          nodes.web = {
+            parent = "dmz";
+            address.ipv4 = "10.0.0.5";
+          };
+        };
+      in
+      {
+        dmzTo = membership.directionVariants {
+          hook = "forward";
+          direction = "to";
+          zoneName = "dmz";
+        };
+        webTo = membership.directionVariants {
+          hook = "forward";
+          direction = "to";
+          zoneName = "web";
+        };
+        webFrom = membership.directionVariants {
+          hook = "forward";
+          direction = "from";
+          zoneName = "web";
+        };
+      };
+    expected = {
+      dmzTo = [
+        [ (nftypes.dsl.inSet nftypes.dsl.fields.meta.oifname (expr.setRef "dmz_OWN_iifs")) ]
+        [
+          (nftypes.dsl.inSet nftypes.dsl.fields.meta.oifname (expr.setRef "guest_iifs"))
+          (nftypes.dsl.inSet nftypes.dsl.fields.ip.daddr (expr.setRef "guest_v4"))
+        ]
+      ];
+      webTo = [
+        [ (nftypes.dsl.inSet nftypes.dsl.fields.ip.daddr (expr.setRef "web_v4")) ]
+      ];
+      webFrom = [
+        [
+          (nftypes.dsl.inSet nftypes.dsl.fields.meta.iifname (expr.setRef "dmz_OWN_iifs"))
+          (nftypes.dsl.inSet nftypes.dsl.fields.ip.saddr (expr.setRef "web_v4"))
+        ]
+      ];
+    };
+  };
+
+  # An ancestor's `matchOverride.ingress.interfaces` anchors an
+  # interface-less child on the from side.
+  testMembershipAncestorOverrideInterfaceAnchorsChild = {
+    expr =
+      let
+        membership = membershipFor {
+          zones.vlans.matchOverride.ingress.interfaces = [
+            (nftypes.dsl.eq nftypes.dsl.fields.meta.iifname "vlan*")
+          ];
+          nodes.web = {
+            parent = "vlans";
+            address.ipv4 = "10.0.0.5";
+          };
+        };
+      in
+      membership.directionVariants {
+        hook = "input";
+        direction = "from";
+        zoneName = "web";
+      };
+    expected = [
+      [
+        (nftypes.dsl.eq nftypes.dsl.fields.meta.iifname "vlan*")
+        (nftypes.dsl.inSet nftypes.dsl.fields.ip.saddr (expr.setRef "web_v4"))
+      ]
     ];
   };
 }

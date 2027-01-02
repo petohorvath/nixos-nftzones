@@ -710,7 +710,7 @@ let
     `iiftype` and the `oif*` counterparts). These belong in the
     `matchOverride.<side>.interfaces` section instead: that
     section is hook-gated correctly by
-    `checkChainOverridePlacement` and `mkDirectionVariants` (the
+    `checkChainOverridePlacement` and `directionVariants` (the
     iif/oif clause is dropped at hooks where the field is
     unavailable). The `extra` section is hook-agnostic by design
     — it's inlined into every variant of every direction the

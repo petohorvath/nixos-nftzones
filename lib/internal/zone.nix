@@ -5,7 +5,11 @@
   raw declarations with synthetic sets or preselected overrides.
 
   The resolved value exposes distinct answers:
-    sets / setOwners     — transitive, coalesced sets and their owners;
+    sets / setOwners     — transitive, coalesced sets (`<zone>_iifs`,
+                           `_v4`, `_v6`) plus any own-only sets
+                           (`<zone>_OWN_iifs`, `_OWN_v4`, `_OWN_v6`)
+                           needed when a gate cannot use the transitive
+                           set directly, and their owning zones;
     childrenOf / rootZoneNames / ancestorsOf / related
                          — hierarchy for wildcard expansion, overlap
                            validation and from-side dispatch topology;
@@ -13,9 +17,11 @@
     hasOwnMatch          — whether a declared zone can be referenced
                            on a side (descendants deliberately excluded);
     reachableAt          — own matchability at a hook and direction;
-    directionVariants    — DSL-built dispatch clauses, with own sections
-                           ANDed and descendant-only sections widening
-                           the gate as OR variants;
+    directionVariants    — DSL-built dispatch clauses: each zone's own
+                           sections ANDed together, ORed recursively
+                           with each descendant's effective membership,
+                           with interface-less descendants anchored to
+                           their nearest ancestor's own interface match;
     crossAxisPairs       — unrelated, anchored zones split across the
                            effective from-side interface/address axes.
 
@@ -211,23 +217,6 @@ let
     zone: side:
     lib.filterAttrs (_: section: section != null && section != [ ]) (zone.matchOverride.${side} or { });
 
-  /*
-    Classify which sections `zone` anchors with its own raw
-    fields, ignoring descendants. Family split mirrors `genSets`
-    (libnet parse + isIpv4/isIpv6) so the two never disagree on
-    what counts as a v4/v6 contribution.
-  */
-  ownSectionsOf =
-    zone:
-    let
-      parsed = map libnet.cidr.parse (zone.cidrs or [ ]);
-    in
-    {
-      interfaces = (zone.interfaces or [ ]) != [ ];
-      v4 = builtins.any libnet.cidr.isIpv4 parsed;
-      v6 = builtins.any libnet.cidr.isIpv6 parsed;
-    };
-
   # Strict ancestors, nearest first. Stop at unknown parents and cycles;
   # Phase 1 owns diagnostics for those invalid declarations.
   walkParents =
@@ -249,18 +238,14 @@ let
     in
     step [ name ] name;
 
-  # One list of DSL statements per OR branch; statements within a
-  # branch AND together. Section provenance stays private here.
-  mkDirectionVariants =
+  # Match variants for a missing direction (`null`) or `localZone`.
+  specialDirectionVariants =
     {
-      hook,
       direction,
-      zoneName,
-      active,
-      own,
-      zoneSets,
-      localZone,
       family,
+      hook,
+      localZone,
+      zoneName,
     }:
     if zoneName == null then
       [ [ ] ]
@@ -270,79 +255,53 @@ let
       in
       lib.optional (match != null) match
     else
-      let
-        isFromDirection = direction == "from";
-        interfaceIsAvailable = interfaceAvailable hook direction;
+      throw "nftzones.internal.zone: expected null or localZone, got '${zoneName}'";
 
-        interfaceField = if isFromDirection then meta.iifname else meta.oifname;
-        addressFieldV4 = if isFromDirection then ip.saddr else ip.daddr;
-        addressFieldV6 = if isFromDirection then ip6.saddr else ip6.daddr;
+  /*
+    Deduplicate `{ variant; usedSets; }` entries and drop any entry
+    whose statement list is a strict superset of another entry's in the
+    same gate, preserving earliest index among identical statement sets.
+    Keeps the boolean disjunction exact while avoiding redundant jumps
+    into the same sub-chain.
+  */
+  dedupVariantEntries =
+    entries:
+    let
+      unique = lib.foldl' (
+        acc: entry: if lib.any (e: e.variant == entry.variant) acc then acc else acc ++ [ entry ]
+      ) [ ] entries;
+      isSubset = a: b: lib.all (stmt: builtins.elem stmt b) a;
+      indexed = lib.imap0 (index: entry: entry // { inherit index; }) unique;
+    in
+    builtins.filter (
+      item:
+      !(lib.any (
+        other:
+        other.index != item.index
+        && isSubset other.variant item.variant
+        && (!(isSubset item.variant other.variant) || other.index < item.index)
+      ) indexed)
+    ) indexed;
 
-        interfaceSetName = "${zoneName}_iifs";
-        v4SetName = "${zoneName}_v4";
-        v6SetName = "${zoneName}_v6";
+  emptyClause = {
+    clauses = [ ];
+    usedSets = [ ];
+  };
 
-        autoInterfaces = lib.optional (zoneSets ? ${interfaceSetName}) (
-          inSet interfaceField (expr.setRef interfaceSetName)
-        );
-        autoV4 = lib.optional (zoneSets ? ${v4SetName}) (inSet addressFieldV4 (expr.setRef v4SetName));
-        autoV6 = lib.optional (zoneSets ? ${v6SetName}) (inSet addressFieldV6 (expr.setRef v6SetName));
-
-        # Active section wins if present; else fall back to auto.
-        interfacesSection = active.interfaces or autoInterfaces;
-        v4Section = active.ipv4 or autoV4;
-        v6Section = active.ipv6 or autoV6;
-        extraSection = active.extra or [ ];
-
-        # Interfaces section is hook-gated: drop it when the relevant
-        # iif/oif field isn't valid at the hook.
-        # Phase 1's `chainOverrideUnreachable` check should have
-        # flagged this case, so this is defensive.
-        interfacesAtHook = if interfaceIsAvailable then interfacesSection else [ ];
-
-        # An active override is always own, including on grouping zones.
-        interfacesOwn = active ? interfaces || own.interfaces;
-        v4Own = active ? ipv4 || own.v4;
-        v6Own = active ? ipv6 || own.v6;
-
-        # Own-anchored prefix, ANDed into every family variant.
-        # `extra` is override-only and therefore always own;
-        # inherited interfaces never join (see inheritedInterfacesVariant).
-        prefix = (if interfacesOwn then interfacesAtHook else [ ]) ++ extraSection;
-
-        ownFamilyVariants =
-          lib.optional (v4Own && v4Section != [ ]) (prefix ++ v4Section)
-          ++ lib.optional (v6Own && v6Section != [ ]) (prefix ++ v6Section);
-
-        # Descendant-contributed families widen the gate with one
-        # OR variant each: the own family anchors are family-blind,
-        # so without these a descendant of another family could
-        # never enter the ancestor's sub-chain.
-        inheritedFamilyVariants =
-          lib.optional (!v4Own && v4Section != [ ]) (prefix ++ v4Section)
-          ++ lib.optional (!v6Own && v6Section != [ ]) (prefix ++ v6Section);
-
-        # Descendant-contributed interfaces stand alone as one
-        # family-agnostic variant — ANDing them into the prefix
-        # would narrow the zone's own variants to descendant
-        # traffic.
-        inheritedInterfacesVariant = lib.optional (
-          !interfacesOwn && interfacesAtHook != [ ]
-        ) interfacesAtHook;
-      in
-      if ownFamilyVariants != [ ] then
-        # Family-anchored own gate, widened by whatever the
-        # descendants contribute on top.
-        ownFamilyVariants ++ inheritedFamilyVariants ++ inheritedInterfacesVariant
-      else if prefix != [ ] then
-        # Interface/extra-only own gate — family-agnostic, so the
-        # whole subtree (including inherited families) already
-        # rides it; nothing to widen.
-        [ prefix ]
-      else
-        # Nothing own (grouping zone): every present section is
-        # descendant-contributed and stands alone.
-        inheritedFamilyVariants ++ inheritedInterfacesVariant;
+  fieldsFor =
+    direction:
+    if direction == "from" then
+      {
+        iface = meta.iifname;
+        v4 = ip.saddr;
+        v6 = ip6.saddr;
+      }
+    else
+      {
+        iface = meta.oifname;
+        v4 = ip.daddr;
+        v6 = ip6.daddr;
+      };
 
   resolveMembership =
     {
@@ -368,7 +327,338 @@ let
       ancestorsOf = name: if name == null then [ ] else ancestors.${name} or [ ];
       related = a: b: builtins.elem a (ancestorsOf b) || builtins.elem b (ancestorsOf a);
 
-      setsByZone = lib.mapAttrs (name: _: genSets zones childrenOf name) zones;
+      transSetsByZone = lib.mapAttrs (name: _: genSets zones childrenOf name) zones;
+      ownSetsByZone = lib.mapAttrs (name: _: genSets zones { } name) zones;
+
+      /*
+        Pick the named set carrying `zoneName`'s own elements for
+        `suffix` (`iifs`, `v4`, `v6`). Reuses `<zone>_<suffix>` when
+        the transitive set already equals the zone's own elements;
+        otherwise names `<zone>_OWN_<suffix>`. Uppercase `_OWN_` cannot
+        collide with any lowercase zone name (`[a-z][a-z0-9_-]*`).
+      */
+      ownSetNameFor =
+        zoneName: suffix:
+        let
+          transName = "${zoneName}_${suffix}";
+          ownSet = ownSetsByZone.${zoneName}.${transName} or null;
+          transSet = transSetsByZone.${zoneName}.${transName} or null;
+        in
+        if ownSet == null then
+          null
+        else if transSet != null && ownSet.elements == transSet.elements then
+          transName
+        else
+          "${zoneName}_OWN_${suffix}";
+
+      candidateOwnSetsByZone = lib.mapAttrs (
+        zoneName: ownZoneSets:
+        lib.foldlAttrs (
+          acc: transName: setDef:
+          let
+            suffix = lib.removePrefix "${zoneName}_" transName;
+            resolvedName = ownSetNameFor zoneName suffix;
+          in
+          if resolvedName != transName then acc // { ${resolvedName} = setDef; } else acc
+        ) { } ownZoneSets
+      ) ownSetsByZone;
+
+      overrides = lib.mapAttrs (_: zone: {
+        ingress = getActiveMatchOverrides zone "ingress";
+        egress = getActiveMatchOverrides zone "egress";
+      }) zones;
+      activeOverrides = name: side: overrides.${name}.${side};
+
+      mkAutoClause =
+        field: zoneName: suffix:
+        let
+          setName = ownSetNameFor zoneName suffix;
+        in
+        if setName == null then
+          emptyClause
+        else
+          {
+            clauses = [ (inSet field (expr.setRef setName)) ];
+            usedSets = lib.optional (setName != "${zoneName}_${suffix}") setName;
+          };
+
+      ownSectionsFor =
+        direction: zoneName:
+        let
+          fields = fieldsFor direction;
+          active = activeOverrides zoneName directionToSide.${direction};
+        in
+        {
+          iface =
+            if active ? interfaces then
+              {
+                clauses = active.interfaces;
+                usedSets = [ ];
+              }
+            else
+              mkAutoClause fields.iface zoneName "iifs";
+          v4 =
+            if active ? ipv4 then
+              {
+                clauses = active.ipv4;
+                usedSets = [ ];
+              }
+            else
+              mkAutoClause fields.v4 zoneName "v4";
+          v6 =
+            if active ? ipv6 then
+              {
+                clauses = active.ipv6;
+                usedSets = [ ];
+              }
+            else
+              mkAutoClause fields.v6 zoneName "v6";
+          extra = active.extra or [ ];
+        };
+
+      /*
+        Build `{ ifaceSec; entries; }` for one zone's own sections,
+        anchoring to `anchor` when the zone has no own interface match
+        and the hook can match interfaces. An empty grouping zone (no
+        own sections at this hook) contributes no entries, so it never
+        steals its ancestor's interface match for itself.
+      */
+      ownVariantsOf =
+        {
+          anchor,
+          direction,
+          ifaceAvail,
+          zoneName,
+        }:
+        let
+          sec = ownSectionsFor direction zoneName;
+          ifaceSec = sec.iface;
+          ifaceAt =
+            if ifaceAvail then (if ifaceSec.clauses != [ ] then ifaceSec else anchor) else emptyClause;
+          ownAny =
+            (ifaceAvail && ifaceSec.clauses != [ ])
+            || sec.extra != [ ]
+            || sec.v4.clauses != [ ]
+            || sec.v6.clauses != [ ];
+          prefix = ifaceAt.clauses ++ sec.extra;
+          familyEntries =
+            lib.optional (sec.v4.clauses != [ ]) {
+              variant = prefix ++ sec.v4.clauses;
+              usedSets = ifaceAt.usedSets ++ sec.v4.usedSets;
+            }
+            ++ lib.optional (sec.v6.clauses != [ ]) {
+              variant = prefix ++ sec.v6.clauses;
+              usedSets = ifaceAt.usedSets ++ sec.v6.usedSets;
+            };
+          entries =
+            if !ownAny then
+              [ ]
+            else if familyEntries != [ ] then
+              familyEntries
+            else
+              [
+                {
+                  variant = prefix;
+                  inherit (ifaceAt) usedSets;
+                }
+              ];
+        in
+        {
+          inherit entries ifaceSec;
+        };
+
+      /*
+        When `zoneName`'s existing transitive sets (`_iifs`, `_v4`,
+        `_v6`) express the exact disjunction of its subtree's anchored
+        memberships, return those compact entries directly so common
+        configs compile unchanged without `_OWN_` sets. Returns `null`
+        whenever per-member expansion is required.
+      */
+      exactTransitiveGate =
+        {
+          anchor,
+          direction,
+          ifaceAvail,
+          zoneName,
+        }:
+        let
+          side = directionToSide.${direction};
+          fields = fieldsFor direction;
+          descendants = descendantsOf childrenOf zoneName;
+          subtree = [ zoneName ] ++ descendants;
+          noOverrides = lib.all (u: activeOverrides u side == { }) subtree;
+          transSets = transSetsByZone.${zoneName};
+          hasIfaces = u: (zones.${u}.interfaces or [ ]) != [ ];
+          hasCidrs = u: (zones.${u}.cidrs or [ ]) != [ ];
+
+          # Case 1: every interface-bearing member has no CIDRs, and
+          # every CIDR-only member sits under an interface-bearing
+          # ancestor inside this subtree (so that ancestor subsumes it).
+          isPureInterfaceSubtree =
+            ifaceAvail
+            && transSets ? "${zoneName}_iifs"
+            && lib.all (
+              u:
+              if hasIfaces u then
+                !(hasCidrs u)
+              else if hasCidrs u then
+                lib.any (a: builtins.elem a subtree && hasIfaces a) (ancestorsOf u)
+              else
+                true
+            ) subtree;
+
+          # Case 2: interfaces are either unavailable at this hook or
+          # absent throughout the subtree, so every active member shares
+          # `anchor` and contributes only CIDRs.
+          isPureAddressSubtree = !ifaceAvail || lib.all (u: !(hasIfaces u)) subtree;
+
+          # Case 3: `zoneName` has both own interfaces and own CIDRs,
+          # and no descendant declares interfaces, so every member
+          # shares `@<zoneName>_iifs` and contributes only CIDRs.
+          isAnchoredAddressSubtree =
+            ifaceAvail && hasIfaces zoneName && hasCidrs zoneName && lib.all (d: !(hasIfaces d)) descendants;
+        in
+        if !noOverrides then
+          null
+        else if isPureInterfaceSubtree then
+          [
+            {
+              variant = [ (inSet fields.iface (expr.setRef "${zoneName}_iifs")) ];
+              usedSets = [ ];
+            }
+          ]
+        else if isPureAddressSubtree then
+          let
+            effectiveAnchor = if ifaceAvail then anchor else emptyClause;
+            v4Entry = lib.optional (transSets ? "${zoneName}_v4") {
+              variant = effectiveAnchor.clauses ++ [ (inSet fields.v4 (expr.setRef "${zoneName}_v4")) ];
+              inherit (effectiveAnchor) usedSets;
+            };
+            v6Entry = lib.optional (transSets ? "${zoneName}_v6") {
+              variant = effectiveAnchor.clauses ++ [ (inSet fields.v6 (expr.setRef "${zoneName}_v6")) ];
+              inherit (effectiveAnchor) usedSets;
+            };
+          in
+          v4Entry ++ v6Entry
+        else if isAnchoredAddressSubtree then
+          let
+            ifaceClause = inSet fields.iface (expr.setRef "${zoneName}_iifs");
+            v4Entry = lib.optional (transSets ? "${zoneName}_v4") {
+              variant = [
+                ifaceClause
+                (inSet fields.v4 (expr.setRef "${zoneName}_v4"))
+              ];
+              usedSets = [ ];
+            };
+            v6Entry = lib.optional (transSets ? "${zoneName}_v6") {
+              variant = [
+                ifaceClause
+                (inSet fields.v6 (expr.setRef "${zoneName}_v6"))
+              ];
+              usedSets = [ ];
+            };
+          in
+          v4Entry ++ v6Entry
+        else
+          null;
+
+      /*
+        Resolve one declared zone's gate for `(direction, ifaceAvail)`.
+        On the from side, an interface-less zone anchors to its nearest
+        strict ancestor with an own interface match; the to side stays
+        unanchored above `zoneName`, anchoring only descendants within
+        `zoneName`'s subtree.
+      */
+      resolveZoneGate =
+        {
+          direction,
+          ifaceAvail,
+          zoneName,
+        }:
+        let
+          initialAnchor =
+            if direction != "from" then
+              emptyClause
+            else
+              lib.findFirst (sec: sec.clauses != [ ]) emptyClause (
+                map (a: (ownSectionsFor direction a).iface) (ancestorsOf zoneName)
+              );
+
+          go =
+            visited: current: anchor:
+            let
+              exact = exactTransitiveGate {
+                inherit anchor direction ifaceAvail;
+                zoneName = current;
+              };
+            in
+            if exact != null then
+              exact
+            else
+              let
+                own = ownVariantsOf {
+                  inherit anchor direction ifaceAvail;
+                  zoneName = current;
+                };
+                nextAnchor = if own.ifaceSec.clauses != [ ] then own.ifaceSec else anchor;
+                direct = builtins.filter (c: !(builtins.elem c visited)) (childrenOf.${current} or [ ]);
+                visited' = visited ++ direct;
+              in
+              own.entries ++ lib.concatMap (child: go visited' child nextAnchor) direct;
+
+          kept = dedupVariantEntries (go [ zoneName ] zoneName initialAnchor);
+        in
+        {
+          variants = map (entry: entry.variant) kept;
+          usedSets = lib.unique (lib.concatMap (entry: entry.usedSets) kept);
+        };
+
+      # Precompute every declared zone's gate across the four
+      # (direction × interface-availability) contexts so `sets` emits
+      # only referenced `_OWN_` sets and `directionVariants` is O(1).
+      gatesByContext = lib.genAttrs [ "from" "to" ] (
+        direction:
+        lib.genAttrs [ "withIface" "noIface" ] (
+          mode:
+          let
+            ifaceAvail = mode == "withIface";
+          in
+          lib.mapAttrs (
+            zoneName: _:
+            resolveZoneGate {
+              inherit direction ifaceAvail zoneName;
+            }
+          ) zones
+        )
+      );
+
+      usedOwnSetNames = lib.unique (
+        lib.concatMap
+          (
+            direction:
+            lib.concatMap
+              (
+                mode: lib.concatMap (gate: gate.usedSets) (builtins.attrValues gatesByContext.${direction}.${mode})
+              )
+              [
+                "withIface"
+                "noIface"
+              ]
+          )
+          [
+            "from"
+            "to"
+          ]
+      );
+
+      setsByZone = lib.mapAttrs (
+        zoneName: transSets:
+        transSets
+        // lib.filterAttrs (
+          setName: _: builtins.elem setName usedOwnSetNames
+        ) candidateOwnSetsByZone.${zoneName}
+      ) transSetsByZone;
+
       sets = lib.foldlAttrs (
         acc: _: value:
         acc // value
@@ -377,12 +667,6 @@ let
         acc: name: value:
         acc // lib.mapAttrs (_: _: name) value
       ) { } setsByZone;
-      ownSections = lib.mapAttrs (_: ownSectionsOf) zones;
-      overrides = lib.mapAttrs (_: zone: {
-        ingress = getActiveMatchOverrides zone "ingress";
-        egress = getActiveMatchOverrides zone "egress";
-      }) zones;
-      activeOverrides = name: side: overrides.${name}.${side};
 
       # Validation asks about own declarations, not the transitive
       # sets. This preserves rejection of direct grouping-zone refs.
@@ -412,18 +696,21 @@ let
           hook,
           direction,
         }:
-        mkDirectionVariants {
-          inherit
-            direction
-            family
-            hook
-            localZone
-            zoneName
-            ;
-          zoneSets = sets;
-          active = activeOverrides zoneName directionToSide.${direction};
-          own = ownSections.${zoneName};
-        };
+        if zoneName == null || zoneName == localZone then
+          specialDirectionVariants {
+            inherit
+              direction
+              family
+              hook
+              localZone
+              zoneName
+              ;
+          }
+        else
+          let
+            mode = if interfaceAvailable hook direction then "withIface" else "noIface";
+          in
+          gatesByContext.${direction}.${mode}.${zoneName}.variants;
 
       # This warning model uses raw fields only, ignoring overrides.
       # Parenting signals an intentional refinement. Ancestor axes

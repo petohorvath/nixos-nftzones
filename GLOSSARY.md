@@ -24,8 +24,10 @@ One match-clause list derived from a zone's active sections. Each
 variant becomes one emitted rule.
 
 **Descendant membership**:
-The interfaces and addresses contributed by a zone's children and their
-descendants. These contributions widen the ancestor's membership.
+The interfaces, addresses and explicit match constraints contributed by
+a zone's children and their descendants. These contributions widen the
+ancestor's membership while keeping each descendant's own constraints
+paired.
 
 **Root zone**:
 A zone without a parent. The local zone is always a root.

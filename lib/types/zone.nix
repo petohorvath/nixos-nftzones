@@ -84,15 +84,17 @@ let
     clause; `null` (the default) leaves the auto path in charge of
     that section.
 
-    Section semantics in `mkDirectionVariants`:
-      interfaces — substitutes for `iifname/oifname @<zone>_iifs`.
+    Section semantics in `directionVariants`:
+      interfaces — substitutes for the zone's auto interface clause
+                   (`iifname`/`oifname` against its interface set).
                    Hook-validity-checked (treated as iif/oif content
                    by convention; user landing this section at a hook
                    without iif/oif gets flagged).
-      ipv4       — substitutes for `ip <addr> @<zone>_v4`. One
-                   variant per non-empty family section; ANDed with
-                   the prefix (interfaces + extra).
-      ipv6       — substitutes for `ip6 <addr> @<zone>_v6`. Same.
+      ipv4       — substitutes for the zone's auto `ip <addr>` family
+                   clause. One variant per non-empty family section;
+                   ANDed with the prefix (interfaces + extra).
+      ipv6       — substitutes for the zone's auto `ip6 <addr>` family
+                   clause. Same.
       extra      — family-agnostic clauses ANDed into every variant
                    (alongside the interfaces section). No auto path —
                    exists only as a user-supplied prefix. Use for

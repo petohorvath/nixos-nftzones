@@ -9,11 +9,13 @@
   traffic, the descendant escapes the deny.
 
   Concretely: a packet from `192.168.0.5` on `guest0` matches
-  `@lan_iifs` (which now contains both `lan0` and `guest0`),
-  takes the base-chain jump into `lan`'s sub-chain, and the
-  wildcard deny policy fires there. Pre-fix, `@lan_iifs`
-  contained only `lan0`; guest traffic skipped lan's sub-chain
-  entirely and fell through to `policy accept`.
+  the child's paired branch (`@lan-guest_iifs` + `@lan-guest_v4`)
+  on `lan`'s base-chain jump, enters `lan`'s sub-chain, and the
+  wildcard deny policy fires there, while `@lan_iifs` and `@lan_v4`
+  still carry the full transitive union for rule-body references
+  (ADR-0004). Pre-fix, `@lan_iifs` contained only `lan0`; guest
+  traffic skipped lan's sub-chain entirely and fell through to
+  `policy accept`.
 */
 { nftypes, ... }:
 let
@@ -74,14 +76,25 @@ in
       expected = true;
     }
     {
-      description = "same-family gate composition unchanged: parent's own iface + v4 sections still AND in one dispatch variant";
-      expr = builtins.elem [
-        (inSet meta.iifname (expr.setRef "lan_iifs"))
-        (inSet ip.saddr (expr.setRef "lan_v4"))
-        (inSet meta.oifname (expr.setRef "wan_iifs"))
-        (jump "forward-at-filter__lan-TO-wan")
-      ] compiled.table.chains."forward-at-filter".rules;
-      expected = true;
+      description = "parent gate keeps parent and child constraints paired: own iface+v4 and child iface+v4 emit as separate jump variants";
+      expr = {
+        parentOwn = builtins.elem [
+          (inSet meta.iifname (expr.setRef "lan_OWN_iifs"))
+          (inSet ip.saddr (expr.setRef "lan_OWN_v4"))
+          (inSet meta.oifname (expr.setRef "wan_iifs"))
+          (jump "forward-at-filter__lan-TO-wan")
+        ] compiled.table.chains."forward-at-filter".rules;
+        childMember = builtins.elem [
+          (inSet meta.iifname (expr.setRef "lan-guest_iifs"))
+          (inSet ip.saddr (expr.setRef "lan-guest_v4"))
+          (inSet meta.oifname (expr.setRef "wan_iifs"))
+          (jump "forward-at-filter__lan-TO-wan")
+        ] compiled.table.chains."forward-at-filter".rules;
+      };
+      expected = {
+        parentOwn = true;
+        childMember = true;
+      };
     }
   ];
 }
