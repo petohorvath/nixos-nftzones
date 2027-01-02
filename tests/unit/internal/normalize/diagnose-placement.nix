@@ -1182,8 +1182,9 @@ in
     };
   };
 
-  # A to-side wildcard expands to every zone, children included.
-  testWildcardBesideToChildZoneWarns = {
+  # The to-side wildcard expands to root zones and the local zone too,
+  # so the child zone `guest` beside it is not redundant either.
+  testWildcardBesideToChildZoneSilent = {
     expr = diagnosticsFor {
       zones = {
         lan.interfaces = [ "lan0" ];
@@ -1202,19 +1203,7 @@ in
         verdict = "drop";
       };
     };
-    expected = {
-      errors = [ ];
-      warnings = [
-        {
-          tag = "wildcardZoneMixed";
-          path = [
-            "policies"
-            "to-guest"
-            "to"
-          ];
-        }
-      ];
-    };
+    expected = clean;
   };
 
   # An unknown zone is no zone the wildcard covers: only the

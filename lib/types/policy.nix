@@ -37,9 +37,9 @@
     Wildcard policies (`policies.catchall = { from = [ "all" ];
     to = [ "all" ]; verdict = "drop"; }`) rely on upstream
     wildcard resolution: `settings.wildcardZone` (default `"all"`)
-    expands to all declared zones plus `settings.localZone` before
-    per-pair compilation, with explicit policies winning over
-    wildcard fills.
+    expands to the root zones plus `settings.localZone` before
+    per-pair compilation. An explicit policy for a child zone runs
+    first; one for the same pair is a `policyConflict`.
 
   `from` / `to` use the shared `zoneNames` type and the same
   wildcard / localZone behaviour as filter / snat / dnat — see

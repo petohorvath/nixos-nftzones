@@ -11,5 +11,6 @@ A zone pair's sub-chain name joins the two zones with `-TO-`, for example `forwa
 ## Consequences
 
 - Every zone pair's sub-chain is renamed, and the uppercase `TO` reads less naturally than `-to-`. Single-zone sub-chains keep their names. Generated names are not a stable public surface (ADR-0002), but tooling that reads them must follow.
-- Root jumps are emitted in sub-chain name order, and `T` sorts before lowercase letters. Root zones such as `lan` and `lan-guest` therefore swap jump order, which matters only when their matches overlap.
+- Jumps of different sources are emitted in sub-chain name order ([ADR-0015](0015-order-one-sources-jumps-along-the-destination-tree.md) orders the jumps of one source), and `T` sorts before lowercase letters. Root zones such as `lan` and `lan-guest` therefore swap jump order, which matters only when their matches overlap.
+- The suffix `-EARLY` of an early sub-chain (ADR-0015) is uppercase for the same reason.
 - A from-only and a to-only sub-chain for the same zone still share a name (#20).

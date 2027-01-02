@@ -1,4 +1,4 @@
-# Zone hierarchy: hierarchical from-side dispatch
+# Zone hierarchy
 
 ## Problem
 
@@ -13,15 +13,15 @@ from the zone's.
 
 ## Solution
 
-`zone.parent` is load-bearing on the **from**-side of zone-pair
-dispatch. Each parent zone's sub-chain wraps its children's
-sub-chains via dispatch jumps. Rules attached to the parent run as
-fallbacks if no child handles the packet first.
+`zone.parent` orders rules on both sides of a zone pair: the rules of
+a child run first, and the parent's run as fallbacks if the child gives
+no verdict. The two sides get there differently:
 
-The to-side stays flat — to-zone is a per-pair match clause as
-today, with no hierarchy. Future work could extend hierarchy to
-both sides; this initial implementation keeps the model
-asymmetric.
+- On the **from** side, each parent zone's sub-chain wraps its
+  children's sub-chains via dispatch jumps.
+- On the **to** side, every destination keeps its own jump in the base
+  chain, and the jumps of one source are ordered so that a child
+  destination comes before its parent.
 
 Terms such as root zone, child zone, subtree, slot and transparent
 dispatcher are defined in [`GLOSSARY.md`](../GLOSSARY.md), as is the
@@ -31,14 +31,15 @@ dispatchers for intermediate parents along each one's parent path, with
 the base chain's root jumps and each parent's children. The rationale
 and rejected alternatives are recorded in
 [ADR-0006](adr/0006-hierarchical-from-side-dispatch.md),
-[ADR-0007](adr/0007-from-wildcard-expands-to-roots.md) and
-[ADR-0008](adr/0008-priority-cutoff-splits-slots.md).
+[ADR-0007](adr/0007-from-wildcard-expands-to-roots.md),
+[ADR-0008](adr/0008-priority-cutoff-splits-slots.md) and
+[ADR-0015](adr/0015-order-one-sources-jumps-along-the-destination-tree.md).
 
 ## Semantics
 
 ### Dispatch model
 
-A child zone is a **refinement** of its parent: anything that matches the child also matches the parent. Each zone's gate matches its own membership or the effective membership of each descendant recursively, keeping each member's interface, address and `matchOverride` constraints ANDed together. A descendant without its own interface match keeps its nearest ancestor's own interface match wherever the hook can match interfaces, both inside enclosing parent gates and in its own child-dispatch jump, so packets from another interface cannot forge the descendant's address to enter its rules. Only the interface match carries over: an ancestor's `extra` or address clauses, such as a required mark, do not restrict its descendants.
+A child zone is a **refinement** of its parent: anything that matches the child also matches the parent. Each zone's gate matches its own membership or the effective membership of each descendant recursively, keeping each member's interface, address and `matchOverride` constraints ANDed together. A descendant without its own interface match keeps its nearest ancestor's own interface match wherever the hook can match interfaces, both inside enclosing parent gates and in its own jump, so packets from another interface cannot forge the descendant's address to enter its rules, and packets that leave through another interface are not toward the descendant (droutes excepted, see below). Only the interface match carries over: an ancestor's `extra` or address clauses, such as a required mark, do not restrict its descendants.
 
 Each zone's auto-generated `_iifs` / `_v4` / `_v6` sets still transitively include every descendant's interfaces and CIDRs so rule bodies can reference them (ADR-0004). Wherever those transitive sets already express an exact gate for a subtree, dispatch uses them directly; otherwise the compiler emits on-demand `_OWN_iifs` / `_OWN_v4` / `_OWN_v6` sets for members whose own elements differ from their transitive set ([ADR-0014](adr/0014-own-only-zone-sets-for-composite-gates.md)).
 
@@ -54,6 +55,36 @@ For each base chain (`<hook>-at-<priority>`):
 
 Per-family CIDR sets are coalesced at compile time via `libnet.cidr.summarize`: exact duplicates collapse, descendant CIDRs contained in an ancestor's drop out (parent `10.0.0.0/24` plus lowered-node `web-server` at `10.0.0.5/32` → just `10.0.0.0/24`), and sibling CIDRs that fuse into a supernet are merged (`10.0.0.0/24` + `10.0.1.0/24` → `10.0.0.0/23`). The rendered set therefore equals the live kernel state with no reliance on the kernel-side `auto-merge` flag for cleanup.
 
+### Destination order
+
+The base chain's jumps of one source follow the destination tree, whatever the zone names ([ADR-0015](adr/0015-order-one-sources-jumps-along-the-destination-tree.md)). With `vpn → lan accept`, `vpn → nas drop` and a node `nas` in `lan`:
+
+```text
+chain forward-at-filter {
+  iifname @vpn_iifs oifname @lan_iifs ip daddr @nas_v4 jump forward-at-filter__vpn-TO-nas
+  iifname @vpn_iifs oifname @lan_iifs jump forward-at-filter__vpn-TO-lan
+}
+```
+
+A packet to `nas` is dropped; one to the rest of `lan` is accepted. If `vpn-TO-nas` gives no verdict, the packet goes on to `vpn-TO-lan`.
+
+An entry below priority 100 toward the parent still runs before the child's rules. With an extra `vpn → lan` entry at `priority = "first"` that drops telnet, that entry moves into an early sub-chain:
+
+```text
+chain forward-at-filter {
+  … jump forward-at-filter__vpn-TO-lan-EARLY   # drops telnet, for nas too
+  … jump forward-at-filter__vpn-TO-nas
+  … jump forward-at-filter__vpn-TO-lan
+}
+```
+
+Further points:
+
+- Different sources run in name order. So do unrelated destination trees of one source, by the name of each tree's root zone.
+- The destination decides before the source: for a node `laptop` in `vpn`, `vpn → nas` runs before `laptop → lan`.
+- Droutes have no source and only set marks. The last write wins, so the most specific destination runs last. A droute toward a zone without interfaces matches by address alone, because its mark can still change the interface the packet leaves through.
+- An early entry that changes a mark can take the packet out of a zone whose `matchOverride` matches that mark. The source's other entries toward the same parent destination then no longer apply to it, because the zones are matched again after the early sub-chain.
+
 ### Priority cutoff
 
 The cutoff at 100 controls whether a cell lands in
@@ -61,13 +92,13 @@ The cutoff at 100 controls whether a cell lands in
 fallback). Default priority (500) lands in `postChildCells`
 naturally — rules attached to a parent zone become fallbacks for
 descendant traffic, which matches the user mental model of
-"specific child wins, parent is the catch-all."
+"specific child wins, parent is the catch-all." It works the same
+toward a parent destination and its children, except for droutes, which
+always run parents first.
 
 ### Wildcard expansion
 
-`from = [ "all" ]` expands to root zones (zones with `parent == null`) plus the `localZone` sentinel. Descendant traffic still reaches the wildcard-expanded cells because the root's gate covers every descendant's membership (see Dispatch model above). Expanding to every zone would emit redundant cells in every descendant sub-chain.
-
-`to = [ "all" ]` keeps expanding to every zone (declared zones + localZone), since to-side hierarchy is not modelled.
+The wildcard expands to root zones (zones with `parent == null`) plus the `localZone` sentinel, in `from` and in `to`. Descendant traffic still reaches the wildcard-expanded cells because the root's gate covers every descendant's membership (see Dispatch model above). Expanding `from` to every zone would emit redundant cells in every descendant sub-chain. Expanding `to` to every zone would make a wildcard as specific as a rule toward a child: `vpn → all drop` would cut a node in `lan` off from `vpn → lan accept`.
 
 #### Implications for `settings.chainPolicy`
 
@@ -148,9 +179,6 @@ Per-packet:
 
 ## Out of scope
 
-- **`to`-side hierarchy** — to-zone stays flat. A future iteration
-  could extend hierarchy to both sides at the cost of a 4-chain
-  matrix per `(from, to, ruleType)` (the thelegy approach).
 - **Multi-table parent references** — parents are scoped to one
   table.
 - **Parent inheritance across rule groups** — each rule group
@@ -165,21 +193,27 @@ Per-packet:
   tested through `diagnose` and `normalizeTable`):
   - parent resolution and cycle validators.
   - zone membership resolution, through `resolveMembership`.
-  - wildcard expansion: the from-side wildcard expands to roots.
+  - wildcard expansion: the wildcard expands to roots on both sides.
 - `lib/internal/zone.nix`:
   - `resolveMembership` — owns hierarchy, zone sets, own matchability,
     override resolution, hook visibility and direction variants.
 - `lib/internal/placement.nix`:
   - `subChainNameOf` — sub-chain name from a base chain name and
     `(from, to)`.
+  - `earlySubChainNameOf` — name of the early sub-chain split off a
+    sub-chain.
 - `lib/internal/dispatch.nix`:
   - `subChainOf` — partitions cells into pre/post-child slots.
   - `dispatchTreeOf` — builds the dispatch tree: transparent
     dispatchers, roots and children.
+  - `splitSubChainTree` — moves early entries toward a parent
+    destination into early sub-chains.
+  - `orderRoots` — orders one source's root jumps along the
+    destination tree.
 - `lib/internal/emit.nix`:
   - `mkSubChain` — renders a sub-chain's slots around its
     child-dispatch jumps.
   - `mkRootJumpRules` — renders base-chain jumps to the tree's roots.
 - `tests/fixtures/scenarios/parent-*.nix` — end-to-end
   scenarios covering basic, priorities, deep nesting, and empty
-  intermediates.
+  intermediates. `parent-to-*.nix` cover the to side.

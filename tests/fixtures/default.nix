@@ -56,6 +56,13 @@ in
     parent-payload-child-gate = import ./scenarios/parent-payload-child-gate.nix libraryArgs;
     parent-policy-precedence = import ./scenarios/parent-policy-precedence.nix libraryArgs;
     parent-priorities = import ./scenarios/parent-priorities.nix libraryArgs;
+    parent-to-child-precedence = import ./scenarios/parent-to-child-precedence.nix libraryArgs;
+    parent-to-droute-address = import ./scenarios/parent-to-droute-address.nix libraryArgs;
+    parent-to-droute-marks = import ./scenarios/parent-to-droute-marks.nix libraryArgs;
+    parent-to-early-entries = import ./scenarios/parent-to-early-entries.nix libraryArgs;
+    parent-to-interface-anchor = import ./scenarios/parent-to-interface-anchor.nix libraryArgs;
+    parent-to-unrelated-order = import ./scenarios/parent-to-unrelated-order.nix libraryArgs;
+    parent-to-wildcard = import ./scenarios/parent-to-wildcard.nix libraryArgs;
     parent-transitive-sets = import ./scenarios/parent-transitive-sets.nix libraryArgs;
     policy-default = import ./scenarios/policy-default.nix libraryArgs;
     priority-slots = import ./scenarios/priority-slots.nix libraryArgs;

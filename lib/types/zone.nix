@@ -203,13 +203,18 @@ let
           example = "lan";
           description = ''
             Name of this zone's parent zone, or `null` for a
-            top-level (root) zone. Establishes hierarchical
-            from-side dispatch: traffic enters via the parent's
-            sub-chain and is dispatched into this zone's sub-chain
-            on a match of this zone's from-side expression. Rules
-            attached to the parent (with `from = [ "<parent>" ]`)
-            run as fallbacks if this zone's sub-chain returns
-            without a verdict.
+            top-level (root) zone. This zone's rules run before its
+            parent's, which are fallbacks for packets that get no
+            verdict.
+
+            As a source, traffic enters via the parent's sub-chain
+            and is dispatched into this zone's sub-chain on a match
+            of this zone's from-side expression. As a destination,
+            the rules of one source toward this zone run before
+            that source's rules toward the parent. On both sides,
+            the parent's entries with a priority below 100 still
+            run first. Droutes only set marks, so there this zone's
+            run last and win.
 
             The referenced zone must exist in the same `zones`
             attrset (or as a node, which lowers to a zone). The
@@ -217,11 +222,6 @@ let
             rejected. Phase 1 reports these as
             `zoneParentUnknown`, `zoneParentLocalZone` and
             `zoneParentCycle` diagnostics.
-
-            Hierarchy applies to the **from**-side only; the
-            to-side stays a flat per-pair match. Setting
-            `parent` on a zone that only ever appears on the
-            to-side has no effect on dispatch.
           '';
         };
 

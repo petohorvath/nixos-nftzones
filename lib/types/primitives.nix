@@ -152,7 +152,8 @@ let
     Either a symbol, `first` (1), `preDispatch` (50), `postDispatch`
     (100), `default` (500) or `last` (999), or any int. Entries run in
     priority order, then name order. Below 100, the entry runs before
-    the jumps into child zones' sub-chains; from 100, after them.
+    the rules of the child zones of its source and destination; from
+    100, after them.
   '';
 
   /*

@@ -22,5 +22,5 @@ A filter or policy cell from `local` to `local` stays at input, where `to` takes
 
 ## Consequences
 
-- A cell that a wildcard produced is dropped where its local-zone direction is rejected, rather than failing Phase 1, so `dnats.<name>.from = [ "all" ]` still compiles (see the amendment to ADR-0007). Only cells built from names the entry spells out are reported.
+- A cell that a wildcard produced is dropped where its local-zone direction is rejected, rather than failing Phase 1, so `dnats.<name>.from = [ "all" ]` still compiles (see the issue 54 amendment to ADR-0007). Only cells built from names the entry spells out are reported.
 - A `local` to `local` entry at its default placement does nothing under the default settings, which the warning makes visible.

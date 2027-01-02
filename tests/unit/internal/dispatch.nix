@@ -865,6 +865,267 @@ in
     };
   };
 
+  # ===== dispatchTable — root order along the destination tree =====
+
+  testDispatchRootsNestedDestinations = {
+    # `nas` is a grandchild of `lan` through `servers`, which no entry
+    # names as a destination. `nas` still runs before `lan`, and `lan`'s
+    # tree keeps the place of its root, before `wan`.
+    expr =
+      (runDispatch {
+        name = "fw";
+        zones = {
+          vpn.interfaces = [ "wg0" ];
+          wan.interfaces = [ "wan0" ];
+          lan.interfaces = [ "lan0" ];
+          servers = {
+            parent = "lan";
+            cidrs = [ "10.0.1.0/24" ];
+          };
+        };
+        nodes.z-nas = {
+          parent = "servers";
+          address.ipv4 = "10.0.1.5";
+        };
+        filters.f = {
+          from = [ "vpn" ];
+          to = [
+            "lan"
+            "wan"
+            "z-nas"
+          ];
+          rule = [ accept ];
+        };
+      }).dispatchTrees."forward-at-filter".roots;
+    expected = [
+      "forward-at-filter__vpn-TO-z-nas"
+      "forward-at-filter__vpn-TO-lan"
+      "forward-at-filter__vpn-TO-wan"
+    ];
+  };
+
+  testDispatchDroutesKeepFilterPositions = {
+    /*
+      A filter override shares the droutes' base chain, and its
+      sub-chain sorts between two droutes. Ordering droutes parents
+      first only swaps droutes among the places they hold by name, so
+      the unrelated `dmz` droute doesn't pull `zlan` ahead of the
+      filter, and `a-gw` and its parent `zlan` swap around it.
+    */
+    expr =
+      let
+        rootsToward =
+          destinations:
+          (runDispatch {
+            name = "fw";
+            zones = {
+              dmz.interfaces = [ "dmz0" ];
+              zlan.interfaces = [ "zlan0" ];
+            };
+            nodes.a-gw = {
+              parent = "zlan";
+              address.ipv4 = "10.0.0.1";
+            };
+            droutes.mark = {
+              to = destinations;
+              rule = [ (mangle meta.mark 1) ];
+            };
+            filters.skip = {
+              from = [ "local" ];
+              to = [ "zlan" ];
+              rule = [ accept ];
+              chain = {
+                hook = "output";
+                priority = "mangle";
+              };
+            };
+          }).dispatchTrees."output-at-mangle".roots;
+      in
+      {
+        unrelated = rootsToward [
+          "dmz"
+          "zlan"
+        ];
+        related = rootsToward [
+          "a-gw"
+          "zlan"
+        ];
+      };
+    expected = {
+      unrelated = [
+        "output-at-mangle__dmz"
+        "output-at-mangle__local-TO-zlan"
+        "output-at-mangle__zlan"
+      ];
+      related = [
+        "output-at-mangle__zlan"
+        "output-at-mangle__local-TO-zlan"
+        "output-at-mangle__a-gw"
+      ];
+    };
+  };
+
+  testDispatchRootsZoneNamedLikeSubChain = {
+    # Zone names may contain `-at-` and `__`, so a zone can have the
+    # name of another zone's from-only sub-chain.
+    expr =
+      (runDispatch {
+        name = "fw";
+        zones = {
+          lan.cidrs = [ "10.0.0.0/24" ];
+          zz.cidrs = [ "10.1.0.0/24" ];
+          "prerouting-at-mangle__zz".cidrs = [ "10.2.0.0/24" ];
+        };
+        sroutes.mark = {
+          from = [ "zz" ];
+          rule = [ (mangle meta.mark 1) ];
+        };
+        filters.f = {
+          from = [ "prerouting-at-mangle__zz" ];
+          to = [ "lan" ];
+          rule = [ accept ];
+          chain = {
+            hook = "prerouting";
+            priority = "mangle";
+          };
+        };
+      }).dispatchTrees."prerouting-at-mangle".roots;
+    expected = [
+      "prerouting-at-mangle__prerouting-at-mangle__zz-TO-lan"
+      "prerouting-at-mangle__zz"
+    ];
+  };
+
+  testDispatchSplitLeavesNoEmptySubChain = {
+    # `vpn → lan` has nothing but an early entry, so splitting it off
+    # leaves no cells under the original name, and that sub-chain goes.
+    expr =
+      let
+        tree =
+          (runDispatch {
+            name = "fw";
+            zones = {
+              vpn.interfaces = [ "wg0" ];
+              lan.interfaces = [ "lan0" ];
+            };
+            nodes.nas = {
+              parent = "lan";
+              address.ipv4 = "10.0.0.5";
+            };
+            filters = {
+              early = {
+                from = [ "vpn" ];
+                to = [ "lan" ];
+                priority = 99;
+                rule = [ accept ];
+              };
+              nas = {
+                from = [ "vpn" ];
+                to = [ "nas" ];
+                rule = [ accept ];
+              };
+            };
+          }).dispatchTrees."forward-at-filter";
+      in
+      {
+        inherit (tree) roots;
+        subChainNames = builtins.attrNames tree.subChains;
+      };
+    expected = {
+      roots = [
+        "forward-at-filter__vpn-TO-lan-EARLY"
+        "forward-at-filter__vpn-TO-nas"
+      ];
+      subChainNames = [
+        "forward-at-filter__vpn-TO-lan-EARLY"
+        "forward-at-filter__vpn-TO-nas"
+      ];
+    };
+  };
+
+  testDispatchSplitThroughTransparentDispatcher = {
+    /*
+      Only the child source `laptop` has an early entry toward `lan`.
+      Its parent `vpn` has none, so the early tree reaches `laptop`
+      through a transparent dispatcher, and `laptop`, which has nothing
+      else toward `lan`, leaves the other tree.
+    */
+    expr =
+      let
+        tree =
+          (runDispatch {
+            name = "fw";
+            zones = {
+              vpn.interfaces = [ "wg0" ];
+              lan.interfaces = [ "lan0" ];
+            };
+            nodes = {
+              nas = {
+                parent = "lan";
+                address.ipv4 = "10.0.0.5";
+              };
+              laptop = {
+                parent = "vpn";
+                address.ipv4 = "10.8.0.2";
+              };
+            };
+            filters = {
+              laptop-early = {
+                from = [ "laptop" ];
+                to = [ "lan" ];
+                priority = "first";
+                rule = [ accept ];
+              };
+              vpn-out = {
+                from = [ "vpn" ];
+                to = [
+                  "lan"
+                  "nas"
+                ];
+                rule = [ accept ];
+              };
+            };
+          }).dispatchTrees."forward-at-filter";
+      in
+      {
+        inherit (tree) roots;
+        subChains = lib.mapAttrs (_: subChain: {
+          inherit (subChain) children;
+          preChildCells = cellNames subChain.preChildCells;
+          postChildCells = cellNames subChain.postChildCells;
+        }) tree.subChains;
+      };
+    expected = {
+      roots = [
+        "forward-at-filter__vpn-TO-lan-EARLY"
+        "forward-at-filter__vpn-TO-nas"
+        "forward-at-filter__vpn-TO-lan"
+      ];
+      subChains = {
+        "forward-at-filter__vpn-TO-lan-EARLY" = {
+          children = [ "forward-at-filter__laptop-TO-lan-EARLY" ];
+          preChildCells = [ ];
+          postChildCells = [ ];
+        };
+        "forward-at-filter__laptop-TO-lan-EARLY" = {
+          children = [ ];
+          preChildCells = [ "laptop-early" ];
+          postChildCells = [ ];
+        };
+        "forward-at-filter__vpn-TO-nas" = {
+          children = [ ];
+          preChildCells = [ ];
+          postChildCells = [ "vpn-out" ];
+        };
+        "forward-at-filter__vpn-TO-lan" = {
+          children = [ ];
+          preChildCells = [ ];
+          postChildCells = [ "vpn-out" ];
+        };
+      };
+    };
+  };
+
   # ===== dispatchTable — children are child sub-chains with content =====
 
   testDispatchChildren = {
@@ -1136,10 +1397,12 @@ in
   testDispatchWildcardExpansionDedupAndLocalDrop = {
     expr =
       let
-        # From-side wildcard expands to root zones + local (deduped with
-        # explicit "lan"); to-side expands to all zones including child
-        # node "web". On dnats/sroutes at prerouting, wildcard-produced
-        # local-zone cells are dropped (ADR-0013).
+        /*
+          The wildcard expands to root zones + local on both sides
+          (deduped with explicit "lan" on the from side), so the child
+          node "web" gets no cell. On dnats/sroutes at prerouting,
+          wildcard-produced local-zone cells are dropped (ADR-0013).
+        */
         inetTrees =
           (runDispatch {
             name = "fw";
@@ -1218,7 +1481,6 @@ in
         "output-at-mangle__lan"
         "output-at-mangle__local"
         "output-at-mangle__wan"
-        "output-at-mangle__web"
       ];
       bridgeInputSubs = [
         "input-at-filter__lan-TO-local"

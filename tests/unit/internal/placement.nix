@@ -10,6 +10,7 @@ let
     baseChainNameOf
     chainAttrsForCell
     chainAttrsForEntry
+    earlySubChainNameOf
     subChainNameOf
     ;
 in
@@ -442,5 +443,23 @@ in
       priority = "default";
     };
     expected = "forward-at-filter__lan-TO-wan";
+  };
+
+  # ===== earlySubChainNameOf — the sub-chain split off for early cells =====
+
+  # Zone names have no uppercase, so a zone named `lan-early` cannot
+  # build the same name.
+  testEarlySubChainNameOf = {
+    expr = {
+      early = earlySubChainNameOf "forward-at-filter__vpn-TO-lan";
+      lookalike = subChainNameOf "forward-at-filter" {
+        from = "vpn";
+        to = "lan-early";
+      };
+    };
+    expected = {
+      early = "forward-at-filter__vpn-TO-lan-EARLY";
+      lookalike = "forward-at-filter__vpn-TO-lan-early";
+    };
   };
 }

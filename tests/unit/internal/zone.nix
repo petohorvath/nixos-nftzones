@@ -1353,9 +1353,9 @@ in
   };
 
   # To-side membership keeps each member's constraints paired and
-  # anchors descendants within the named zone's subtree, without
-  # inheriting interfaces from strict ancestors above the named zone.
-  testMembershipToSideSubtreeAnchoredWithoutStrictAncestorAnchor = {
+  # anchors an interface-less zone to its nearest ancestor's own
+  # interface match, as from-side membership does.
+  testMembershipToSideAnchorsToNearestAncestor = {
     expr =
       let
         membership = membershipFor {
@@ -1403,7 +1403,10 @@ in
         ]
       ];
       webTo = [
-        [ (nftypes.dsl.inSet nftypes.dsl.fields.ip.daddr (expr.setRef "web_v4")) ]
+        [
+          (nftypes.dsl.inSet nftypes.dsl.fields.meta.oifname (expr.setRef "dmz_OWN_iifs"))
+          (nftypes.dsl.inSet nftypes.dsl.fields.ip.daddr (expr.setRef "web_v4"))
+        ]
       ];
       webFrom = [
         [

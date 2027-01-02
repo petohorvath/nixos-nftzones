@@ -35,7 +35,7 @@ A zone is a named grouping of one or more:
 
 A zone may mix kinds. Membership of a packet is determined per packet by checking its ingress (or egress) interface and/or its source (or destination) address against the zone's members.
 
-Zones can also declare a **parent** zone, which builds a tree of zones. Traffic is dispatched into the most-specific child sub-chain; rules attached to the parent run as fallbacks if no child handles the packet first. See [`zone-hierarchy.md`](zone-hierarchy.md) for hierarchy semantics, dispatch model, and the `node` shorthand for single-host children.
+Zones can also declare a **parent** zone, which builds a tree of zones. The rules of the most specific child run first, as a source and as a destination; rules attached to the parent run as fallbacks if no child handles the packet first. See [`zone-hierarchy.md`](zone-hierarchy.md) for hierarchy semantics, dispatch model, and the `node` shorthand for single-host children.
 
 | Member kind        | Matched against (source side) | Matched against (destination side) |
 | ------------------ | ----------------------------- | ---------------------------------- |
@@ -142,7 +142,7 @@ A bridge table keeps only the two placements the hook implies, because nftables 
 
 The wildcard zone is mostly used in policies (`policy all -> all drop`) and broad allow rules (`rule local -> all accept`).
 
-In nftzones, the wildcard expands by direction. In `to`, it expands to every declared zone and node and the local zone. In `from`, it expands to the root zones and the local zone; each root's sub-chain also reaches its descendants ([ADR-0007](adr/0007-from-wildcard-expands-to-roots.md)). Where the local zone cannot match, such as in the `from` of a dnat at prerouting, the wildcard produces no local-zone cell. The wildcard never covers traffic on an interface or address outside every zone; that traffic falls to the chain policy.
+In nftzones, the wildcard expands to the root zones and the local zone, in `from` and in `to`; each root's match also covers its descendants ([ADR-0007](adr/0007-from-wildcard-expands-to-roots.md)). Where the local zone cannot match, such as in the `from` of a dnat at prerouting, the wildcard produces no local-zone cell. The wildcard never covers traffic on an interface or address outside every zone; that traffic falls to the chain policy.
 
 Both names default as listed but are configurable per table via the `settings` field, which lets tables that already use `local` or `all` for an ordinary zone rename the special ones out of the way:
 
@@ -242,6 +242,8 @@ droutes.lan-via-vpn = {
   comment = "local traffic to remote-lan via VPN";
 };
 ```
+
+A droute sees the interface that routing chose before its mark takes effect. Key its zone on addresses: a node or child zone without interfaces is matched by address alone, even under a zone with interfaces, while a zone with interfaces of its own matches only traffic already routed to them.
 
 ## Zones beyond interfaces and CIDRs
 
