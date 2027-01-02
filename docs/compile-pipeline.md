@@ -124,18 +124,18 @@ After node lowering, Phase 1 calls `internal.zone.resolveMembership { zones; loc
 - `activeOverrides` returns the contributing sections for reference validation.
 - `hasOwnMatch` and `reachableAt` validate a zone's own declarations and overrides, excluding descendants.
 - `directionVariants` produces dispatch clauses with hook visibility, descendant membership and ancestor interface anchoring handled internally.
-- `crossAxisPairs` identifies unrelated, anchored zones split across effective from-side axes. It retains the warning's accepted to-side and sibling residuals, ignores overrides, and excludes unanchored grouping zones.
+- `crossAxisPairs` identifies unrelated, anchored zones split across their effective axes, each including the interface match or addresses an ancestor adds. It ignores overrides and excludes unanchored grouping zones; shadowing between zones with the same parent remains an accepted residual.
 
-Own, descendant and ancestor meanings stay distinct: an empty grouping zone can carry a synthetic dispatcher and transitive sets while remaining invalid as a direct rule reference. Ancestor gates affect the from-side path, and a from-side zone without an interface match repeats its nearest ancestor's in its own gate; ancestor content is never copied down into a child's sets.
+Own, descendant and ancestor meanings stay distinct: an empty grouping zone can carry a synthetic dispatcher and transitive sets while remaining invalid as a direct rule reference. Ancestor gates affect the from-side path, and a zone without an interface match repeats its nearest ancestor's in its own gate; ancestor content is never copied down into a child's sets.
 
 ### 1.2 Wildcard resolution
 
-Phase 1 substitutes the wildcard zone (default `"all"`) in every entry's `from` / `to` list and deduplicates the result. A from-side wildcard expands to the root zones and `settings.localZone` only, because descendants receive traffic through their parent's sub-chain ([ADR-0007](adr/0007-from-wildcard-expands-to-roots.md)). A to-side wildcard expands to every in-scope zone: declared zones, lowered nodes and `settings.localZone`. Phase 2 then drops every cell whose `settings.localZone` direction has no match at the cell's hook ([ADR-0013](adr/0013-local-zone-compiles-to-a-host-match.md)), such as the local-zone cell of a dnat's `from = [ "all" ]` at prerouting; Phase 1 has already rejected such cells built from explicit names.
+Phase 1 substitutes the wildcard zone (default `"all"`) in every entry's `from` / `to` list and deduplicates the result. In both directions it expands to the root zones and `settings.localZone` only, because a root's gate covers its descendants ([ADR-0007](adr/0007-from-wildcard-expands-to-roots.md)). Phase 2 then drops every cell whose `settings.localZone` direction has no match at the cell's hook ([ADR-0013](adr/0013-local-zone-compiles-to-a-host-match.md)), such as the local-zone cell of a dnat's `from = [ "all" ]` at prerouting; Phase 1 has already rejected such cells built from explicit names.
 
 ```
 wildcard = "all"
-allZones = [ "lan" "wan" "dmz" "local" ]
-to = [ "lan" "all" "guest" ]  →  [ "lan" "wan" "dmz" "local" "guest" ]
+roots = [ "dmz" "lan" "wan" "local" ]   # guest is a child of lan
+to = [ "lan" "all" "guest" ]  →  [ "lan" "dmz" "wan" "local" "guest" ]
 ```
 
 The result lands in `ctx.expandedGroups`; `table` keeps the lists as written.
@@ -211,8 +211,8 @@ Overlap checks skip ancestor/descendant pairs, because that sharing is intention
 | `dnatAtOutput`               | `dnats.<entry>.chain`                             | A dnat at the output hook, which rewrites locally-originated traffic.                                                                                                                                                                                                                                              |
 | `snatOffSrcnat`              | `snats.<entry>.chain`                             | A snat at a priority other than `srcnat`, where conntrack misses the translation.                                                                                                                                                                                                                                  |
 | `extraSectionInterfaceMatch` | `zones.<zone>.matchOverride.<side>.extra.<index>` | An interface `meta` match in the hook-agnostic `extra` section; it belongs in `interfaces`.                                                                                                                                                                                                                        |
-| `wildcardZoneMixed`          | `<group>.<entry>.<direction>`                     | A `from` / `to` list that names an explicit zone the wildcard beside it already covers: a root zone or the local zone on the `from` side, any zone on the `to` side.                                                                                                                                               |
-| `crossAxisOverlap`           | `zones.<zone>`                                    | Two unrelated zones whose effective from-side axes are strictly split, one interface-only and the other CIDR-only, so alphabetical jump order may shadow one. Multi-axis zones, ancestor/descendant pairs and empty grouping zones are not flagged.                                                                |
+| `wildcardZoneMixed`          | `<group>.<entry>.<direction>`                     | A `from` / `to` list that names an explicit zone the wildcard beside it already covers: a root zone or the local zone.                                                                                                                                                                                             |
+| `crossAxisOverlap`           | `zones.<zone>`                                    | Two unrelated zones whose effective axes are strictly split, one interface-only and the other CIDR-only, so alphabetical jump order may shadow one. Multi-axis zones, ancestor/descendant pairs and empty grouping zones are not flagged.                                                                          |
 
 ## Phase 2: dispatch
 
@@ -256,12 +256,21 @@ The per-entry `chain` override submodule on `filters` / `snats` / `dnats` redire
 Cells are grouped per base chain (`baseChainNameOf`), and each group becomes one dispatch tree (`ctx.dispatchTrees.<baseChainName>`):
 
 - **`subChains`** — one sub-chain per `(from, to)` with cells, plus a **transparent dispatcher** with empty slots for every ancestor of a from-zone that has cells. Only root zones jump from the base chain, so a descendant is reachable only through its ancestors' sub-chains. A cell-bearing sub-chain wins over a transparent dispatcher of the same name.
-- **`roots`** — the sub-chains the base chain jumps to: those whose `from` is a root zone, plus those without a `from` (droutes), which dispatch flat. Sorted by name.
+- **`roots`** — the sub-chains the base chain jumps to, in jump order: those whose `from` is a root zone, plus those without a `from` (droutes).
 - **`children`** (per sub-chain) — the sub-chains its child-dispatch jumps target: for each child of the sub-chain's from-zone, in lexical order, the child's sub-chain for the same to-zone, if it exists.
+
+**Root order** ([ADR-0015](adr/0015-order-one-sources-jumps-along-the-destination-tree.md)). `groupRootsBySource` groups the roots by source, with the droute sub-chains as one group, in the name order of each group's first sub-chain. `orderSourceGroup` then orders one group by destination tree, in the name order of the root zones, and within a tree:
+
+1. Early sub-chains, parents before children.
+2. The other sub-chains, children before parents, so a parent's rules are fallbacks.
+
+Droute sub-chains run parents before children instead, because they only set marks and the last write wins.
+
+An **early sub-chain**, `<sub-chain>-EARLY`, exists only where a source has pre-child cells toward a parent destination and also a sub-chain toward one of its descendants. `splitSubChainTree` then moves the pre-child cells of that sub-chain and of all its from-side children into a second tree of the same shape. Cells move, so a packet never runs one entry from both trees; a tree keeps only the sub-chains that lead to cells. Pinned by the `parent-to-*` scenarios.
 
 ### 2.3 Priority resolution, sort, and cell projection
 
-Private `resolvePriority` resolves entry priority symbols (`first` = 1, `preDispatch` = 50, `postDispatch` = 100, `default` = 500, `last` = 999) to ints and passes explicit ints through (`policies` have no `priority` field). The cutoff at `100` (between `preDispatch=50` and `postDispatch=100`) splits each sub-chain's cells into `preChildCells` (before child-dispatch jumps) and `postChildCells` (after them — see Phase 3).
+Private `resolvePriority` resolves entry priority symbols (`first` = 1, `preDispatch` = 50, `postDispatch` = 100, `default` = 500, `last` = 999) to ints and passes explicit ints through (`policies` have no `priority` field). The cutoff at `100` (between `preDispatch=50` and `postDispatch=100`) splits each sub-chain's cells into `preChildCells` (before child-dispatch jumps) and `postChildCells` (after them — see Phase 3). An early sub-chain holds only `preChildCells`.
 
 Priority-bearing cells sort by `(priority asc, name asc, group asc)`, and policy tail cells sort at the end of `postChildCells` by `(name asc, group asc)`. Each cell is then projected to the Phase 3 seam shape — `{ group; name; comment; rule; }` for non-policy groups and `{ group; name; comment; verdict; }` for `policies` — stripping `chain`, resolved `priority`, and redundant `from` / `to`.
 
@@ -298,7 +307,7 @@ That fallback would turn a NAT placement the kernel refuses into a filter chain 
 
 1. (filter only) stateful boilerplate (`ct state established,related accept; ct state invalid drop`) if `settings.stateful` (default true).
 2. (filter input only) loopback boilerplate (`iif lo accept`) if `settings.loopback` (default true).
-3. **Root-zone dispatch jumps** — one jump per root sub-chain (see §3.4). Built by `internal.emit.mkRootJumpRules`. Descendant sub-chains are reached through their parent's child-dispatch, not the base chain.
+3. **Root-zone dispatch jumps** — the jumps of each root sub-chain (see §3.4), in the order of the tree's `roots` (§2.2). Built by `internal.emit.mkRootJumpRules`. Descendant sub-chains are reached through their parent's child-dispatch, not the base chain.
 
 Chain `policy <chainPolicy>` is declared on the chain header (filter chains only), not as a rule. Cells with `preDispatch` / `postDispatch` priority symbols land in their sub-chain's `preChildCells` / `postChildCells` slot — _not_ in the base chain.
 
@@ -306,17 +315,18 @@ Chain `policy <chainPolicy>` is declared on the chain header (filter chains only
 
 For each sub-chain in a dispatch tree, emit one chain. Inside it: sorted cells (filter / snat / dnat / sroute / droute rules) plus the tail rule from the matching policy if any.
 
-**Naming convention:** `<baseChainName>__<from>-TO-<to>`, `<baseChainName>__<from>` or `<baseChainName>__<to>` (double-underscore separator), built by `internal.placement.subChainNameOf`. Phase 2 already keys each dispatch tree's `subChains` by these names, so Phase 3 emits them verbatim. The `baseChainName` is the dispatch tree's key from Phase 2 (`"<hook>-at-<priority>"`). Zone names can't contain the uppercase `-TO-`, so no two zone pairs, and no zone pair and single zone, share a name (ADR-0011). A from-only and a to-only sub-chain for the same zone still can (#20):
+**Naming convention:** `<baseChainName>__<from>-TO-<to>`, `<baseChainName>__<from>` or `<baseChainName>__<to>` (double-underscore separator), built by `internal.placement.subChainNameOf`. `earlySubChainNameOf` appends `-EARLY` for an early sub-chain (§2.2). Phase 2 already keys each dispatch tree's `subChains` by these names, so Phase 3 emits them verbatim. The `baseChainName` is the dispatch tree's key from Phase 2 (`"<hook>-at-<priority>"`). Zone names can't contain the uppercase `-TO-`, so no two zone pairs, and no zone pair and single zone, share a name (ADR-0011). A from-only and a to-only sub-chain for the same zone still can (#20):
 
-| Group / scenario                                     | Sub-chain name                      |
-| ---------------------------------------------------- | ----------------------------------- |
-| Filter `lan → wan` (forward)                         | `forward-at-filter__lan-TO-wan`     |
-| Filter `wan → local` (input)                         | `input-at-filter__wan-TO-local`     |
-| Filter `local → wan` (output)                        | `output-at-filter__local-TO-wan`    |
-| Snat `lan → wan`                                     | `postrouting-at-srcnat__lan-TO-wan` |
-| Dnat `wan` (single-direction `from`)                 | `prerouting-at-dstnat__wan`         |
-| Droute `vpn` (single-direction `to`)                 | `output-at-mangle__vpn`             |
-| rpfilter override `(prerouting, raw)`, `wan → local` | `prerouting-at-raw__wan-TO-local`   |
+| Group / scenario                                     | Sub-chain name                        |
+| ---------------------------------------------------- | ------------------------------------- |
+| Filter `lan → wan` (forward)                         | `forward-at-filter__lan-TO-wan`       |
+| Filter `wan → local` (input)                         | `input-at-filter__wan-TO-local`       |
+| Filter `local → wan` (output)                        | `output-at-filter__local-TO-wan`      |
+| Snat `lan → wan`                                     | `postrouting-at-srcnat__lan-TO-wan`   |
+| Early entries of filter `vpn → lan` (§2.2)           | `forward-at-filter__vpn-TO-lan-EARLY` |
+| Dnat `wan` (single-direction `from`)                 | `prerouting-at-dstnat__wan`           |
+| Droute `vpn` (single-direction `to`)                 | `output-at-mangle__vpn`               |
+| rpfilter override `(prerouting, raw)`, `wan → local` | `prerouting-at-raw__wan-TO-local`     |
 
 Verbose but readable: each name joins the base chain name and the zones, so the name → `(hook, priority, from, to)` mapping is mechanical and auditable in the generated JSON.
 
@@ -352,9 +362,9 @@ The auto paths in the table use the zone's own elements. Where those differ from
 
 **Membership.** A zone's gate matches the zone's own membership or the effective membership of any descendant, recursively. Each member keeps its own sections ANDed together, and members are ORed as separate variants. ANDing one union per axis instead would lose which zone contributed what: with `lan = lan0` and a child `guest = guest0 AND 192.168.50.0/24`, an IPv6 packet on `guest0` is in neither zone, yet `iifname @lan_iifs` would let it into `lan`'s rules.
 
-**Interface anchoring.** A member without an interface match of its own takes the nearest ancestor's own interface match, wherever the hook can match interfaces. Without it, an address-only node under an interface zone would match on source address alone, and a host on another interface could forge that address to reach the zone's rules. On the from side the search runs up to the root, so the child's own jump keeps the interface match too. On the to side it stops at the zone the gate belongs to.
+**Interface anchoring.** A member without an interface match of its own takes the nearest ancestor's own interface match, wherever the hook can match interfaces. Without it, an address-only node under an interface zone would match on source address alone, and a host on another interface could forge that address to reach the zone's rules. The search runs up to the root, so the child's own jump keeps the interface match too. This holds on both sides: a destination node matches only packets that leave through its ancestor's interface.
 
-Pinned by the `parent-*-gate`, `parent-interface-child-of-mixed`, `parent-node-interface-anchor` and `parent-mixed-sections*` scenario tests.
+Pinned by the `parent-*-gate`, `parent-interface-child-of-mixed`, `parent-node-interface-anchor`, `parent-to-interface-anchor` and `parent-mixed-sections*` scenario tests.
 
 > Note — _section_ here is unrelated to the _slot_ concept defined in the glossary. Slots (`preChildCells` / `postChildCells`) are Phase 2 cell placements within a sub-chain; override sections are per-direction match-clause containers within `matchOverride`. Different concepts, same generic vocabulary; they never appear together in code.
 
@@ -470,7 +480,8 @@ lib/
                                (override / local-zone / default
                                selection for Phase 1 validation and
                                Phase 2 dispatch); baseChainNameOf +
-                               subChainNameOf (shared chain naming).
+                               subChainNameOf + earlySubChainNameOf
+                               (shared chain naming).
 
     # Layer 1 — phase orchestrators (consume the leaves above)
     normalize.nix            — Phase 1: exports diagnose (every
@@ -483,8 +494,9 @@ lib/
                                priorities, drops unmatchable local-zone
                                wildcard cells, builds dispatch trees
                                with pre/post-child slots, transparent
-                               dispatchers, roots and children, and
-                               projects cells).
+                               dispatchers, early sub-chains, roots and
+                               children, orders roots along the
+                               destination tree, and projects cells).
     emit.nix                 — Phase 3 orchestrator: emitTable
                                (emitBaseChains → emitSubChains →
                                emitUserObjects → assembleOutput) plus

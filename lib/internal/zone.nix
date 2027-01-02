@@ -12,7 +12,7 @@
                            set directly, and their owning zones;
     childrenOf / rootZoneNames / ancestorsOf / related
                          — hierarchy for wildcard expansion, overlap
-                           validation and from-side dispatch topology;
+                           validation and dispatch order;
     activeOverrides      — contributing sections for reference checks;
     hasOwnMatch          — whether a declared zone can be referenced
                            on a side (descendants deliberately excluded);
@@ -23,12 +23,11 @@
                            with interface-less descendants anchored to
                            their nearest ancestor's own interface match;
     crossAxisPairs       — unrelated, anchored zones split across the
-                           effective from-side interface/address axes.
+                           effective interface/address axes.
 
   Own declarations, descendant membership and ancestor gates retain
   separate meanings. Empty grouping zones can dispatch to descendants
-  but cannot be referenced directly without an own match. Hierarchy
-  applies only to from-side dispatch; to-side dispatch remains flat.
+  but cannot be referenced directly without an own match.
 
   Hierarchy walks are cycle-safe because this value is constructed
   before Phase 1 reports invalid parent references and cycles. Missing
@@ -564,10 +563,8 @@ let
           null;
 
       /*
-        Resolve one declared zone's gate. On the from side, a zone
-        without an interface match anchors to its nearest strict
-        ancestor that has one. The to side has no ancestor path, so its
-        anchors come only from within `zoneName`'s subtree.
+        Resolve one declared zone's gate. A zone without an interface
+        match anchors to its nearest strict ancestor that has one.
       */
       resolveZoneGate =
         {
@@ -576,13 +573,9 @@ let
           zoneName,
         }:
         let
-          initialAnchor =
-            if direction != "from" then
-              emptyClause
-            else
-              lib.findFirst (section: section.statements != [ ]) emptyClause (
-                map (ancestor: (ownSectionsFor direction ancestor).interfaces) (ancestorsOf zoneName)
-              );
+          initialAnchor = lib.findFirst (section: section.statements != [ ]) emptyClause (
+            map (ancestor: (ownSectionsFor direction ancestor).interfaces) (ancestorsOf zoneName)
+          );
 
           entriesOf =
             visited: anchor: current:
@@ -694,9 +687,10 @@ let
           .${zoneName}.variants;
 
       # This warning model uses raw fields only, ignoring overrides.
-      # Parenting signals an intentional refinement. Ancestor axes
-      # describe the from-side path; to-side shadowing and same-parent
-      # sibling shadowing remain accepted residuals of the warning.
+      # Parenting signals an intentional refinement. A zone's axes
+      # include its ancestors', whose interface match anchors it on
+      # both sides. Same-parent sibling shadowing remains an accepted
+      # residual of the warning.
       # Grouping zones have no own axis and stay unclassified, avoiding
       # duplicate warnings for gates already audited at an ancestor.
       axisClass = lib.mapAttrs (

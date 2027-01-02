@@ -306,34 +306,24 @@ let
     };
 
   /*
-    The zones the wildcard expands to, per direction, with a prose
+    The zones the wildcard expands to in either direction, with a prose
     `description` of them for diagnostics. Shared by
     `expandWildcardZones` and `checkWildcardZoneMix`, so the warning
-    flags exactly the names the expansion already covers; keep each
-    `description` in step with its `zones`.
+    flags exactly the names the expansion already covers; keep
+    `description` in step with `zones`.
 
-    From-side wildcard expands to root zones (plus the local zone)
-    only: descendants receive traffic via parent dispatch (Phase 3
-    emits child sub-chain jumps inside each parent's sub-chain).
-    Expanding to every zone would emit redundant cells in every
-    leaf (ADR-0007).
-
-    To-side wildcard keeps the full zone list because to-side
-    hierarchy is not modelled — `to = [ "all" ]` means "any
-    destination zone" and each unique destination needs its own
-    sub-chain.
+    Root zones and the local zone only (ADR-0007): a root's gate covers
+    its descendants, so their traffic reaches the root's sub-chain. A
+    cell for every zone would be redundant on the from side. On the to
+    side it would be wrong: a child destination's rules run before its
+    parent's (ADR-0015), so a wildcard deny would beat an explicit
+    allow toward the parent.
   */
   wildcardExpansionOf =
     { table, ctx }:
     {
-      from = {
-        zones = ctx.zoneMembership.rootZoneNames;
-        description = "every root zone and the local zone '${table.settings.localZone}'";
-      };
-      to = {
-        zones = ctx.allZoneNames;
-        description = "every zone";
-      };
+      zones = ctx.zoneMembership.rootZoneNames;
+      description = "every root zone and the local zone '${table.settings.localZone}'";
     };
 
   expandWildcardZones =
@@ -346,9 +336,7 @@ let
       expandDirection =
         direction: entry:
         lib.unique (
-          lib.concatMap (
-            zone: if zone == wildcardZone then expansion.${direction}.zones else [ zone ]
-          ) entry.${direction}
+          lib.concatMap (zone: if zone == wildcardZone then expansion.zones else [ zone ]) entry.${direction}
         );
 
       expandEntry =
@@ -808,13 +796,11 @@ let
     shape. The user almost certainly meant `[ "all" ]` alone or
     `[ "wan" ]` alone, not both.
 
-    What the wildcard covers depends on the side, read from
-    `wildcardExpansionOf`: a from-side wildcard covers root zones and
-    the local zone only (ADR-0007), a to-side wildcard every zone.
-    A child zone beside a from-side wildcard is therefore not
-    flagged: it gets its own cells in its own sub-chain, so
-    removing it changes the ruleset. Nor is an unknown name, which
-    the wildcard covers on neither side; `checkZoneRefs` rejects it.
+    What the wildcard covers is read from `wildcardExpansionOf`:
+    root zones and the local zone only (ADR-0007). A child zone
+    beside the wildcard is therefore not flagged: it gets its own
+    cells in its own sub-chain, so removing it changes the ruleset.
+    Nor is an unknown name; `checkZoneRefs` rejects it.
 
     Walks the raw `from` / `to` lists before wildcard expansion —
     by the time `expandWildcardZones` runs, the wildcard sentinel
@@ -837,18 +823,14 @@ let
         groupName: entryName: direction: zones:
         let
           redundantZones = lib.unique (
-            builtins.filter (
-              zone: zone != wildcardZone && builtins.elem zone expansion.${direction}.zones
-            ) zones
+            builtins.filter (zone: zone != wildcardZone && builtins.elem zone expansion.zones) zones
           );
           quotedZones = lib.concatStringsSep ", " (map (zone: "'${zone}'") redundantZones);
         in
         if builtins.elem wildcardZone zones && redundantZones != [ ] then
           [
             (mkDiagnostic "wildcardZoneMixed" [ groupName entryName direction ]
-              "list contains the wildcard zone '${wildcardZone}' alongside ${quotedZones}, which it already covers: the wildcard expands to ${
-                expansion.${direction}.description
-              }. Remove ${quotedZones} from the list, or list the explicit zones without the wildcard."
+              "list contains the wildcard zone '${wildcardZone}' alongside ${quotedZones}, which it already covers: the wildcard expands to ${expansion.description}. Remove ${quotedZones} from the list, or list the explicit zones without the wildcard."
             )
           ]
         else

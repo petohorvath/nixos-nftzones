@@ -276,10 +276,9 @@ in
     };
   };
 
-  # The from side expands to root zones only: descendants (here the
-  # `web` node) are reached through parent dispatch. The to side has
-  # no hierarchy, so it expands to every zone, nodes included.
-  testWildcardExpansionFromRootsToEveryZone = {
+  # Both sides expand to root zones and the local zone only: a root's
+  # gate covers its descendants (here the `web` node).
+  testWildcardExpansionToRootZones = {
     expr =
       (ctxFor {
         zones.lan.interfaces = [ "lan0" ];
@@ -303,7 +302,6 @@ in
       to = [
         "lan"
         "wan"
-        "web"
         "local"
       ];
     };

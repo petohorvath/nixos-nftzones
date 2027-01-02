@@ -330,14 +330,14 @@ let
         description = ''
           Name used as the wildcard "any zone" identifier in
           `from` and `to` fields. Default `"all"`. Phase 1
-          expands it before per-pair chain dispatch. In `from`,
-          it stands for the root zones (those without a `parent`)
-          and `localZone`; descendants are reached through their
-          root's sub-chain. In `to`, it stands for every declared
-          zone and node and `localZone`. Where `localZone` cannot
-          match, such as the `from` of a dnat at prerouting, the
-          wildcard leaves it out. Traffic on an interface or
-          address outside every zone is not covered.
+          expands it, before per-pair chain dispatch, to the root
+          zones (those without a `parent`) and `localZone`. A
+          root's match covers its descendants, so the wildcard
+          covers them too, but rules that name a descendant run
+          first. Where `localZone` cannot match, such as the
+          `from` of a dnat at prerouting, the wildcard leaves it
+          out. Traffic on an interface or address outside every
+          zone is not covered.
         '';
       };
     };

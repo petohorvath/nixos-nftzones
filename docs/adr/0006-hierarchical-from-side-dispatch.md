@@ -1,5 +1,10 @@
 # Hierarchical from-side dispatch: child first, parent fallback
 
+> The flat to side is superseded by
+> [ADR-0015](0015-order-one-sources-jumps-along-the-destination-tree.md),
+> which orders one source's jumps along the destination tree. The
+> from-side dispatch below still holds.
+
 `zone.parent` is load-bearing on the from side only. Each parent's
 sub-chain holds child-dispatch jumps into its children's sub-chains, and
 rules attached to the parent act as fallbacks when no child returns a
@@ -23,6 +28,8 @@ matches, and one sub-chain per zone with content.
   copying the parent-level rules.
 - **Hierarchy on both sides.** Deferred: it needs a chain matrix per
   `(from, to, ruleType)`, the same blow-up as the thelegy model.
+  ADR-0015 later gave the to side its hierarchy without the matrix, by
+  ordering the base chain's jumps.
 
 ## Consequences
 

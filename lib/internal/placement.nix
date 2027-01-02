@@ -32,6 +32,10 @@
                                   sub-chain naming function;
                                   accepts cell-shaped attrsets
                                   (extra fields ignored).
+    - `earlySubChainNameOf`     — `subChainName →
+                                  "<subChainName>-EARLY"`. The
+                                  sub-chain that holds the pre-child
+                                  cells split off `subChainName`.
 
   Wired into the surface from `lib/internal/default.nix` as a
   layer-0 leaf that depends only on `compatibility`.
@@ -176,12 +180,21 @@ let
           throw "internal.placement.subChainNameOf: at least one of `from` / `to` must be non-null";
     in
     "${baseChainName}__${subChainKey}";
+
+  /*
+    Name of the early sub-chain split off `subChainName`, which holds
+    that sub-chain's pre-child cells (ADR-0015). Zone names contain no
+    uppercase, so the `-EARLY` suffix keeps it distinct from every name
+    `subChainNameOf` builds.
+  */
+  earlySubChainNameOf = subChainName: "${subChainName}-EARLY";
 in
 {
   inherit
     baseChainNameOf
     chainAttrsForCell
     chainAttrsForEntry
+    earlySubChainNameOf
     subChainNameOf
     ;
 }

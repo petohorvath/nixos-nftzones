@@ -26,6 +26,11 @@
   `children` the sub-chains a parent jumps to, and parents without cells
   of their own appear as transparent dispatchers with empty slots.
 
+  The to side follows the hierarchy through the order of `roots`
+  (ADR-0015): for one source, a child destination comes before its
+  parent. Where a parent destination has pre-child cells that must still
+  run first, they move into early sub-chains (`…-EARLY`).
+
   Pipeline pattern: takes `{ table; ctx }` from Phase 1 and returns
   `{ table; ctx }` with `dispatchTrees` added and `table` untouched.
 */
@@ -35,6 +40,7 @@ let
   inherit (internal.placement)
     baseChainNameOf
     chainAttrsForCell
+    earlySubChainNameOf
     subChainNameOf
     ;
   inherit (internal.zone) localCellMatchable;
@@ -166,6 +172,147 @@ let
     };
 
   /*
+    Group a base chain's root sub-chains by source: the jumps of one
+    source into all its destinations form one group, and so do all
+    sub-chains without a `from` (droutes). A sub-chain without a `to`
+    (dnats, sroutes) has no destination to order by and stays alone.
+    Groups, and the names within each, are in name order.
+  */
+  groupRootsBySource =
+    subChains: rootNames:
+    let
+      groupKeyOf =
+        name:
+        let
+          subChain = subChains.${name};
+        in
+        if subChain ? to then subChain.from or "" else name;
+    in
+    lib.sort (a: b: builtins.head a < builtins.head b) (
+      builtins.attrValues (lib.groupBy groupKeyOf rootNames)
+    );
+
+  /*
+    The root sub-chains of one source group whose pre-child cells need
+    a sub-chain of their own: the source also has a sub-chain for a
+    descendant of the destination, which runs before the destination's
+    own sub-chain but after those cells. Sub-chains without a `from`
+    never split, because they already run parents first.
+  */
+  splitRootsOf =
+    zoneMembership: subChains: names:
+    let
+      hasEarlyCells =
+        name: subChains.${name}.preChildCells != [ ] || lib.any hasEarlyCells subChains.${name}.children;
+      hasDescendantDestination =
+        name:
+        lib.any (
+          other: builtins.elem subChains.${name}.to (zoneMembership.ancestorsOf subChains.${other}.to)
+        ) names;
+    in
+    builtins.filter (
+      name:
+      subChains.${name} ? from
+      && subChains.${name} ? to
+      && hasEarlyCells name
+      && hasDescendantDestination name
+    ) names;
+
+  /*
+    Move the pre-child cells of `rootName` and of every sub-chain below
+    it into early sub-chains, a second tree of the same shape. Each of
+    the two trees keeps only the sub-chains that lead to cells, so a
+    sub-chain with nothing but pre-child cells leaves just its early
+    one, and every cell still lives in exactly one sub-chain.
+  */
+  splitSubChainTree =
+    subChains: rootName:
+    let
+      treeNames =
+        let
+          walk = name: [ name ] ++ lib.concatMap walk subChains.${name}.children;
+        in
+        walk rootName;
+
+      treeWithOnly =
+        {
+          slot,
+          otherSlot,
+          nameOf,
+        }:
+        let
+          leadsToCells =
+            name: subChains.${name}.${slot} != [ ] || lib.any leadsToCells subChains.${name}.children;
+        in
+        lib.listToAttrs (
+          map (
+            name:
+            lib.nameValuePair (nameOf name) (
+              subChains.${name}
+              // {
+                ${otherSlot} = [ ];
+                children = map nameOf (builtins.filter leadsToCells subChains.${name}.children);
+              }
+            )
+          ) (builtins.filter leadsToCells treeNames)
+        );
+    in
+    removeAttrs subChains treeNames
+    // treeWithOnly {
+      slot = "preChildCells";
+      otherSlot = "postChildCells";
+      nameOf = earlySubChainNameOf;
+    }
+    // treeWithOnly {
+      slot = "postChildCells";
+      otherSlot = "preChildCells";
+      nameOf = lib.id;
+    };
+
+  /*
+    Order one source group's jumps along the destination hierarchy
+    (ADR-0015), one destination tree after the other in name order of
+    the root zones. Within a tree the early sub-chains run first,
+    parents before children, as pre-child cells do on the from side.
+    The rest follow, children before parents, so the rules toward a
+    parent are fallbacks.
+
+    Sub-chains without a `from` only set marks. The last write wins,
+    so there children run after their parents.
+  */
+  orderSourceGroup =
+    {
+      names,
+      subChains,
+      splitSubChains,
+      zoneMembership,
+    }:
+    let
+      childrenOf = zone: zoneMembership.childrenOf.${zone} or [ ];
+      parentsFirst = zone: [ zone ] ++ lib.concatMap parentsFirst (childrenOf zone);
+      childrenFirst = zone: lib.concatMap childrenFirst (childrenOf zone) ++ [ zone ];
+
+      nameByDestination = lib.listToAttrs (map (name: lib.nameValuePair subChains.${name}.to name) names);
+      namesToward =
+        zones:
+        map (zone: nameByDestination.${zone}) (builtins.filter (zone: nameByDestination ? ${zone}) zones);
+      existing = builtins.filter (name: splitSubChains ? ${name});
+
+      hasSource = subChains.${builtins.head names} ? from;
+      orderTree =
+        root:
+        if hasSource then
+          existing (map earlySubChainNameOf (namesToward (parentsFirst root)))
+          ++ existing (namesToward (childrenFirst root))
+        else
+          namesToward (parentsFirst root);
+    in
+    if subChains.${builtins.head names} ? to then
+      lib.concatMap orderTree (lib.sort lib.lessThan zoneMembership.rootZoneNames)
+    else
+      names;
+
+  /*
     Build one base chain's dispatch tree from its chain placement and
     the cells placed in it. Partitions cells per `(from, to)`
     sub-chain, keyed by the sub-chain name Phase 3 emits, then
@@ -233,14 +380,31 @@ let
         _: subChain: subChain // { children = lib.optionals (subChain ? from) (childrenFor subChain); }
       ) slottedSubChains;
 
-      # Hierarchy is from-side only (ADR-0006): sub-chains without
-      # a `from` dispatch straight from the base chain.
+      # Sub-chains without a `from` dispatch straight from the base
+      # chain.
       isRoot = subChain: !(subChain ? from) || builtins.elem subChain.from zoneMembership.rootZoneNames;
+      sourceGroups = groupRootsBySource subChains (
+        builtins.filter (name: isRoot subChains.${name}) (builtins.attrNames subChains)
+      );
+
+      splitSubChains = lib.foldl' splitSubChainTree subChains (
+        lib.concatMap (splitRootsOf zoneMembership subChains) sourceGroups
+      );
     in
     chainAttrs
     // {
-      inherit subChains;
-      roots = builtins.filter (name: isRoot subChains.${name}) (builtins.attrNames subChains);
+      subChains = splitSubChains;
+      roots = lib.concatMap (
+        names:
+        orderSourceGroup {
+          inherit
+            names
+            splitSubChains
+            subChains
+            zoneMembership
+            ;
+        }
+      ) sourceGroups;
     };
 
   /*

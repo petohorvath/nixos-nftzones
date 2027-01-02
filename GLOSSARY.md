@@ -56,8 +56,9 @@ also matches the parent.
 A zone together with all its transitive descendants.
 
 **Ancestor gate**:
-A match constraint encountered on the path through a zone's ancestors.
-From-side dispatch traverses these gates; to-side dispatch stays flat.
+The gate of a zone's ancestor. From-side dispatch passes a packet
+through these gates on its way to the zone's rules; to-side dispatch
+checks only the zone's own gate.
 
 **Grouping zone**:
 A zone without its own match, grouping descendants for hierarchical
@@ -130,6 +131,12 @@ _Avoid_: Entry priority (a different concept)
 
 **Child-dispatch jump**:
 A jump inside a parent's sub-chain into a child's sub-chain.
+
+**Early sub-chain**:
+A sub-chain holding the pre-child cells toward a parent destination, for
+a source that also has rules toward one of its descendants. It runs
+before the descendants' sub-chains, and the parent's other cells after
+them.
 
 **Transparent dispatcher**:
 A sub-chain for an intermediate parent with no cells of its own, holding
