@@ -123,8 +123,8 @@ let
         default = null;
         description = ''
           Override for the iif/oif section. List of statements that
-          replace the auto-generated `<ifField> @<zone>_iifs`
-          prefix. Hook-validity is still enforced — putting non-
+          replace the auto-generated match on the zone's own
+          interfaces. Hook-validity is still enforced — putting non-
           iif/oif content here works but defeats the check.
         '';
       };
@@ -133,8 +133,8 @@ let
         default = null;
         description = ''
           Override for the v4 family section. List of statements
-          that replace the auto-generated `ip <addr> @<zone>_v4`
-          family clause. Emitted as one variant per non-empty
+          that replace the auto-generated `ip <addr>` match on the
+          zone's own IPv4 CIDRs. Emitted as one variant per non-empty
           family section.
         '';
       };
@@ -143,8 +143,8 @@ let
         default = null;
         description = ''
           Override for the v6 family section. List of statements
-          that replace the auto-generated `ip6 <addr> @<zone>_v6`
-          family clause.
+          that replace the auto-generated `ip6 <addr>` match on the
+          zone's own IPv6 CIDRs.
         '';
       };
       extra = lib.mkOption {

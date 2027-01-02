@@ -1,9 +1,8 @@
 /*
   Transitive zone-set scenario — confirms that a parent zone's
   auto-generated `_iifs` / `_v4` sets include every descendant's
-  interfaces / CIDRs, not just the parent's own. This is the
-  fix for the security audit's M1 finding: with `chainPolicy =
-  "accept"` and a wildcard `from = [ "all" ]` deny policy, only
+  interfaces / CIDRs, not just the parent's own. With
+  `chainPolicy = "accept"` and a wildcard `from = [ "all" ]` deny policy, only
   root zones get base-chain dispatch jumps — so unless the
   parent zone's match set transitively covers descendant
   traffic, the descendant escapes the deny.

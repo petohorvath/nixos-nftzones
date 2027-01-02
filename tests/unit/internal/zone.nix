@@ -1206,6 +1206,54 @@ in
     };
   };
 
+  # An address-only node inside its zone's own CIDRs adds no variant to
+  # the zone's gate: its traffic would enter the sub-chain twice. A node
+  # outside those CIDRs still gets one.
+  testMembershipVariantsNodeInsideOwnCidrsAddsNone = {
+    expr =
+      (membershipFor {
+        zones = {
+          dmz = {
+            interfaces = [ "dmz0" ];
+            cidrs = [ "10.0.0.0/24" ];
+          };
+          iot = {
+            parent = "dmz";
+            interfaces = [ "iot0" ];
+          };
+          inside = {
+            parent = "dmz";
+            cidrs = [ "10.0.0.5/32" ];
+          };
+          outside = {
+            parent = "dmz";
+            cidrs = [ "172.16.0.5/32" ];
+          };
+        };
+      }).directionVariants
+        {
+          hook = "input";
+          direction = "from";
+          zoneName = "dmz";
+        };
+    expected =
+      let
+        inherit (nftypes.dsl) inSet;
+        inherit (nftypes.dsl.fields) ip meta;
+      in
+      [
+        [
+          (inSet meta.iifname (expr.setRef "dmz_OWN_iifs"))
+          (inSet ip.saddr (expr.setRef "dmz_OWN_v4"))
+        ]
+        [ (inSet meta.iifname (expr.setRef "iot_iifs")) ]
+        [
+          (inSet meta.iifname (expr.setRef "dmz_OWN_iifs"))
+          (inSet ip.saddr (expr.setRef "outside_v4"))
+        ]
+      ];
+  };
+
   # Own-only sets carry their owning zone in `setOwners` alongside the
   # transitive sets, and do not collide with a lowercase `lan_own` zone.
   testMembershipOwnSetsOwnedAndDisjointFromLowercaseNames = {

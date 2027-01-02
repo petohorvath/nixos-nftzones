@@ -971,19 +971,18 @@ in
     };
   };
 
-  # A zone literally named `lan_own` cannot collide with `lan_OWN_iifs`
-  # because zone names are lowercase and the own-only marker is uppercase.
-  testSetNameOwnZoneDoesNotCollideWithLowercaseZoneName = {
+  # The own-only name is free for a user set while no gate needs the
+  # generated set: this interface-only tree uses `@lan_iifs`.
+  testSetNameOwnFreeWhenTransitiveGateIsExact = {
     expr = diagnosticsFor {
       zones = {
         lan.interfaces = [ "lan0" ];
         guest = {
           parent = "lan";
           interfaces = [ "guest0" ];
-          cidrs = [ "192.168.50.0/24" ];
         };
-        lan_own.interfaces = [ "own0" ];
       };
+      objects.sets.lan_OWN_iifs.type = "ifname";
     };
     expected = clean;
   };
