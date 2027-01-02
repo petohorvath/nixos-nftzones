@@ -1254,6 +1254,62 @@ in
       ];
   };
 
+  # A child may repeat its parent's interface. Inside the parent's CIDRs
+  # it adds no variant, although its interface set has another name.
+  # With an interface of its own it still gets one.
+  testMembershipVariantsChildOnSharedInterfaceAddsNone = {
+    expr =
+      let
+        variantsWith =
+          guestInterfaces:
+          (membershipFor {
+            zones = {
+              lan = {
+                interfaces = [ "lan0" ];
+                cidrs = [ "10.0.0.0/16" ];
+              };
+              guest = {
+                parent = "lan";
+                interfaces = guestInterfaces;
+                cidrs = [ "10.0.5.0/24" ];
+              };
+            };
+          }).directionVariants
+            {
+              hook = "input";
+              direction = "from";
+              zoneName = "lan";
+            };
+      in
+      {
+        shared = variantsWith [ "lan0" ];
+        separate = variantsWith [ "guest0" ];
+      };
+    expected =
+      let
+        inherit (nftypes.dsl) inSet;
+        inherit (nftypes.dsl.fields) ip meta;
+      in
+      {
+        shared = [
+          [
+            (inSet meta.iifname (expr.setRef "lan_iifs"))
+            (inSet ip.saddr (expr.setRef "lan_v4"))
+          ]
+        ];
+        separate = [
+          [
+            (inSet meta.iifname (expr.setRef "lan_OWN_iifs"))
+            (inSet ip.saddr (expr.setRef "lan_v4"))
+          ]
+          [
+            (inSet meta.iifname (expr.setRef "guest_iifs"))
+            (inSet ip.saddr (expr.setRef "guest_v4"))
+          ]
+        ];
+      };
+  };
+
   # Own-only sets carry their owning zone in `setOwners` alongside the
   # transitive sets, and do not collide with a lowercase `lan_own` zone.
   testMembershipOwnSetsOwnedAndDisjointFromLowercaseNames = {

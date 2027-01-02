@@ -374,7 +374,7 @@ own(zone, anchor) =
   [ prefix ]                                           otherwise
 ```
 
-A variant that only narrows another variant of the same gate is dropped, such as a node's address inside its zone's own CIDRs. Its packets would otherwise enter the sub-chain twice and count twice against counters and limits.
+A variant that only narrows another variant of the same gate is dropped, such as a node's address inside its zone's own CIDRs. Its packets would otherwise enter the sub-chain twice and count twice against counters and limits. Variants that overlap only in part both stay, so a packet that matches both, and gets no verdict the first time, still runs the sub-chain twice.
 
 Without an active override on that side anywhere in the subtree, these subtrees use the transitive sets directly, so they need no own-only set of their own:
 

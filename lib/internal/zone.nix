@@ -264,9 +264,9 @@ let
       lib.optional (match != null) match;
 
   /*
-    Drop every gate entry that only narrows another one: it has all
-    statements of the other entry, except that its match on a zone's
-    CIDRs may be a match on a subnet of the other's. Of entries that
+    Drop every gate entry that only narrows another one: for each match
+    of the other entry, it has the same match, or one on a generated set
+    whose interfaces or CIDRs lie within the other's. Of entries that
     match the same packets, keep the first. The gate still matches the
     same packets, and fewer of them enter the sub-chain twice, which
     would count twice against its counters and limits.
@@ -274,16 +274,22 @@ let
   dropNarrowerEntries =
     entries:
     let
-      includesAll = statements: others: lib.all (other: builtins.elem other statements) others;
-      coversCidrs =
-        other: item:
-        other.cidrs != [ ]
-        && item.cidrs != [ ]
-        && lib.all (cidr: lib.any (libnet.cidr.isSubnetOf cidr) other.cidrs) item.cidrs;
+      isWithin =
+        section: element: other:
+        if section == "interfaces" then element == other else libnet.cidr.isSubnetOf element other;
+      covers =
+        other: clause:
+        other.elements != [ ]
+        && clause.elements != [ ]
+        && other.section == clause.section
+        && lib.all (element: lib.any (isWithin clause.section element) other.elements) clause.elements;
       narrows =
         item: other:
-        includesAll item.variant other.variant
-        || (includesAll item.variant other.prefix && coversCidrs other item);
+        lib.all (
+          clause:
+          lib.all (statement: builtins.elem statement item.variant) clause.statements
+          || lib.any (covers clause) item.clauses
+        ) other.clauses;
       indexed = lib.imap0 (index: entry: entry // { inherit index; }) entries;
     in
     # Last entry first, each against the entries still kept, so an entry
@@ -296,27 +302,34 @@ let
       if lib.any (narrows item) others then others else kept
     ) indexed (lib.reverseList indexed);
 
-  # A clause is the match statements of one section, the names of the
-  # generated sets they use, and the parsed CIDRs they stand for when
-  # they match a generated address set.
+  /*
+    A clause is the match of one section: its statements and, when they
+    match a generated set, that set's name and elements (interface names
+    or parsed CIDRs). An override has no known elements.
+  */
   emptyClause = {
-    clauses = [ ];
+    section = null;
+    statements = [ ];
     usedSets = [ ];
-    cidrs = [ ];
+    elements = [ ];
   };
 
-  # The gate entry that matches `prefix` and `family` together.
-  # `family` is `emptyClause` for an entry without an address match.
-  entryFor = prefix: family: {
-    variant = prefix.clauses ++ family.clauses;
-    prefix = prefix.clauses;
-    inherit (family) cidrs;
-    usedSets = prefix.usedSets ++ family.usedSets;
+  overrideClause = section: statements: emptyClause // { inherit section statements; };
+
+  # The gate entry that matches all of `clauses`.
+  entryFor = clauses: {
+    inherit clauses;
+    variant = lib.concatMap (clause: clause.statements) clauses;
+    usedSets = lib.concatMap (clause: clause.usedSets) clauses;
   };
 
-  # One gate entry per non-empty family clause, each behind `prefix`.
+  # One gate entry per non-empty family clause, each behind `prefix`, a
+  # list of clauses.
   familyEntries =
-    prefix: families: map (entryFor prefix) (builtins.filter (family: family.clauses != [ ]) families);
+    prefix: families:
+    map (family: entryFor (prefix ++ [ family ])) (
+      builtins.filter (family: family.statements != [ ]) families
+    );
 
   fieldsFor =
     direction:
@@ -406,28 +419,31 @@ let
         let
           fields = fieldsFor direction;
           active = activeOverrides zoneName directionToSide.${direction};
-          ownCidrs = summarizedCidrs [ zones.${zoneName} ];
+          ownElements = summarizedCidrs [ zones.${zoneName} ] // {
+            interfaces = zones.${zoneName}.interfaces or [ ];
+          };
           sectionFor =
             section: suffix:
             let
               setName = ownSetNameFor zoneName suffix;
             in
             if active ? ${section} then
-              emptyClause // { clauses = active.${section}; }
+              overrideClause section active.${section}
             else if setName == null then
               emptyClause
             else
               {
-                clauses = [ (inSet fields.${section} (expr.setRef setName)) ];
+                inherit section;
+                statements = [ (inSet fields.${section} (expr.setRef setName)) ];
                 usedSets = [ setName ];
-                cidrs = ownCidrs.${section} or [ ];
+                elements = ownElements.${section};
               };
         in
         {
           interfaces = sectionFor "interfaces" "iifs";
           ipv4 = sectionFor "ipv4" "v4";
           ipv6 = sectionFor "ipv6" "v6";
-          extra = active.extra or [ ];
+          extra = overrideClause "extra" (active.extra or [ ]);
         };
 
       /*
@@ -447,13 +463,14 @@ let
           interfaces =
             if !interfaceIsAvailable then
               emptyClause
-            else if ownInterfaces.clauses != [ ] then
+            else if ownInterfaces.statements != [ ] then
               ownInterfaces
             else
               anchor;
-          prefix = interfaces // {
-            clauses = interfaces.clauses ++ sections.extra;
-          };
+          prefix = [
+            interfaces
+            sections.extra
+          ];
           families = familyEntries prefix [
             sections.ipv4
             sections.ipv6
@@ -461,8 +478,8 @@ let
         in
         if families != [ ] then
           families
-        else if ownInterfaces.clauses != [ ] || sections.extra != [ ] then
-          [ (entryFor prefix emptyClause) ]
+        else if ownInterfaces.statements != [ ] || sections.extra.statements != [ ] then
+          [ (entryFor prefix) ]
         else
           [ ];
 
@@ -483,7 +500,10 @@ let
           fields = fieldsFor direction;
           descendants = descendantsOf childrenOf zoneName;
           subtree = [ zoneName ] ++ descendants;
-          subtreeCidrs = summarizedCidrs (map (member: zones.${member}) subtree);
+          subtreeZones = map (member: zones.${member}) subtree;
+          subtreeElements = summarizedCidrs subtreeZones // {
+            interfaces = lib.concatMap (zone: zone.interfaces or [ ]) subtreeZones;
+          };
           noOverrides = lib.all (member: activeOverrides member side == { }) subtree;
           hasInterfaces = member: (zones.${member}.interfaces or [ ]) != [ ];
           hasCidrs = member: (zones.${member}.cidrs or [ ]) != [ ];
@@ -495,9 +515,10 @@ let
             in
             if transitiveSetsByZone.${zoneName} ? ${setName} then
               {
-                clauses = [ (inSet fields.${section} (expr.setRef setName)) ];
+                inherit section;
+                statements = [ (inSet fields.${section} (expr.setRef setName)) ];
                 usedSets = [ setName ];
-                cidrs = subtreeCidrs.${section} or [ ];
+                elements = subtreeElements.${section};
               }
             else
               emptyClause;
@@ -512,7 +533,7 @@ let
           # inside this subtree, so that ancestor covers it.
           isInterfaceSubtree =
             interfaceIsAvailable
-            && interfaces.clauses != [ ]
+            && interfaces.statements != [ ]
             && lib.all (
               member:
               if hasInterfaces member then
@@ -534,11 +555,11 @@ let
         if !noOverrides then
           null
         else if isInterfaceSubtree then
-          [ (entryFor interfaces emptyClause) ]
+          [ (entryFor [ interfaces ]) ]
         else if isAddressSubtree then
-          familyEntries (if interfaceIsAvailable then anchor else emptyClause) families
+          familyEntries [ (if interfaceIsAvailable then anchor else emptyClause) ] families
         else if isAnchoredAddressSubtree then
-          familyEntries interfaces families
+          familyEntries [ interfaces ] families
         else
           null;
 
@@ -559,7 +580,7 @@ let
             if direction != "from" then
               emptyClause
             else
-              lib.findFirst (section: section.clauses != [ ]) emptyClause (
+              lib.findFirst (section: section.statements != [ ]) emptyClause (
                 map (ancestor: (ownSectionsFor direction ancestor).interfaces) (ancestorsOf zoneName)
               );
 
@@ -571,7 +592,7 @@ let
                 zoneName = current;
               };
               sections = ownSectionsFor direction current;
-              childAnchor = if sections.interfaces.clauses != [ ] then sections.interfaces else anchor;
+              childAnchor = if sections.interfaces.statements != [ ] then sections.interfaces else anchor;
               children = builtins.filter (child: !(builtins.elem child visited)) (childrenOf.${current} or [ ]);
             in
             if exact != null then
