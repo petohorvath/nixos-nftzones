@@ -4,9 +4,9 @@
   parent's own gate cannot see the child's traffic (an address
   gate never matches by interface), so the fix must both leave
   the parent's own v4 variant un-narrowed *and* let the child's
-  traffic reach the parent's rules: the descendant-contributed
-  `lan_iifs` set rides a standalone family-agnostic dispatch
-  variant instead of ANDing into the v4 gate.
+  traffic reach the parent's rules: the child's `lan-guest_iifs`
+  set rides a standalone family-agnostic dispatch variant instead
+  of ANDing into the v4 gate.
 
   Pre-fix, the descendant-only interface set joined the prefix
   and the parent's dispatch collapsed to
@@ -64,7 +64,7 @@ in
 
   assertions = compiled: [
     {
-      description = "parent dispatch: own v4 variant un-narrowed, plus a standalone family-agnostic variant for the child's inherited interfaces";
+      description = "parent dispatch: own v4 variant un-narrowed, plus a standalone family-agnostic variant for the child's interface set";
       expr = compiled.table.chains."input-at-filter".rules;
       expected = [
         [
@@ -72,7 +72,7 @@ in
           (jump "input-at-filter__lan-TO-local")
         ]
         [
-          (inSet meta.iifname (expr.setRef "lan_iifs"))
+          (inSet meta.iifname (expr.setRef "lan-guest_iifs"))
           (jump "input-at-filter__lan-TO-local")
         ]
       ];

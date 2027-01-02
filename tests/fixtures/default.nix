@@ -22,6 +22,7 @@ in
 
   scenarios = {
     bridge-filter = import ./scenarios/bridge-filter.nix libraryArgs;
+    bridge-parent-gate = import ./scenarios/bridge-parent-gate.nix libraryArgs;
     chain-override = import ./scenarios/chain-override.nix libraryArgs;
     chain-placement = import ./scenarios/chain-placement.nix libraryArgs;
     comments = import ./scenarios/comments.nix libraryArgs;
@@ -45,8 +46,14 @@ in
     parent-basic = import ./scenarios/parent-basic.nix libraryArgs;
     parent-deep-nesting = import ./scenarios/parent-deep-nesting.nix libraryArgs;
     parent-empty-intermediate = import ./scenarios/parent-empty-intermediate.nix libraryArgs;
+    parent-grandchild-gate = import ./scenarios/parent-grandchild-gate.nix libraryArgs;
+    parent-interface-child-of-mixed = import ./scenarios/parent-interface-child-of-mixed.nix libraryArgs;
+    parent-mixed-child-gate = import ./scenarios/parent-mixed-child-gate.nix libraryArgs;
     parent-mixed-sections-mirror = import ./scenarios/parent-mixed-sections-mirror.nix libraryArgs;
     parent-mixed-sections = import ./scenarios/parent-mixed-sections.nix libraryArgs;
+    parent-node-interface-anchor = import ./scenarios/parent-node-interface-anchor.nix libraryArgs;
+    parent-override-child-gate = import ./scenarios/parent-override-child-gate.nix libraryArgs;
+    parent-payload-child-gate = import ./scenarios/parent-payload-child-gate.nix libraryArgs;
     parent-policy-precedence = import ./scenarios/parent-policy-precedence.nix libraryArgs;
     parent-priorities = import ./scenarios/parent-priorities.nix libraryArgs;
     parent-transitive-sets = import ./scenarios/parent-transitive-sets.nix libraryArgs;
@@ -95,6 +102,7 @@ in
     rule-empty-filter = import ./rejections/rule-empty-filter.nix rejectionArgs;
     rule-missing-sroute = import ./rejections/rule-missing-sroute.nix rejectionArgs;
     set-elem-comment-injection = import ./rejections/set-elem-comment-injection.nix rejectionArgs;
+    set-name-collisions-own = import ./rejections/set-name-collisions-own.nix rejectionArgs;
     set-name-collisions = import ./rejections/set-name-collisions.nix rejectionArgs;
     settings-local-shadow = import ./rejections/settings-local-shadow.nix rejectionArgs;
     settings = import ./rejections/settings.nix rejectionArgs;

@@ -256,12 +256,12 @@ zones.vpn-users = {
 
 Each side has four nullable sections:
 
-| Section      | Substitutes for                                         |
-| ------------ | ------------------------------------------------------- |
-| `interfaces` | the auto `<ifField> @<zone>_iifs` interface clause      |
-| `ipv4`       | the auto `ip <addr> @<zone>_v4` family clause           |
-| `ipv6`       | the auto `ip6 <addr> @<zone>_v6` family clause          |
-| `extra`      | family-agnostic prefix (mark, vlan, cgroup, …); no auto |
+| Section      | Substitutes for                                           |
+| ------------ | --------------------------------------------------------- |
+| `interfaces` | the auto `<ifField>` clause on the zone's own interfaces  |
+| `ipv4`       | the auto `ip <addr>` clause on the zone's own IPv4 CIDRs  |
+| `ipv6`       | the auto `ip6 <addr>` clause on the zone's own IPv6 CIDRs |
+| `extra`      | family-agnostic prefix (mark, vlan, cgroup, …); no auto   |
 
 Override sections compose with the auto path section-by-section. Setting `ipv4` only overrides v4; v6 still uses the auto set if the zone has v6 CIDRs. Setting `extra` adds clauses to every variant without disabling the auto path.
 

@@ -4,7 +4,7 @@
   derived `@<zone>_v4` / `@<zone>_v6` set lookups. The existing
   match-override scenario covers `extra`-only zones; this one
   covers the family-segregated section overrides that
-  `mkDirectionVariants` flows separately.
+  `directionVariants` flows separately.
 */
 { nftypes, ... }:
 let

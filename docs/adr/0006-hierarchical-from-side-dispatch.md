@@ -3,9 +3,11 @@
 `zone.parent` is load-bearing on the from side only. Each parent's
 sub-chain holds child-dispatch jumps into its children's sub-chains, and
 rules attached to the parent act as fallbacks when no child returns a
-verdict. A zone's generated sets include all descendant interfaces and
-CIDRs, so the parent's jump also catches descendant traffic. The to side
-stays flat: the to-zone is a per-pair match clause with no hierarchy.
+verdict. A zone's gate matches its own membership or the effective
+membership of each descendant, keeping each member's constraints paired
+and reusing the transitive generated sets wherever they express an exact
+gate ([ADR-0014](0014-own-only-zone-sets-for-composite-gates.md)). The to
+side stays flat: the to-zone is a per-pair match clause with no hierarchy.
 
 This gives natural "specific child wins" semantics without duplicating
 matches, and one sub-chain per zone with content.

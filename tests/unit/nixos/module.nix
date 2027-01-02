@@ -12,7 +12,7 @@
 
   testModulePrettyMode = {
     # The pretty flag only controls which nftypes renderer is
-    # applied — `mkDirectionVariants` and the rest of the compile
+    # applied — `directionVariants` and the rest of the compile
     # pipeline produce the same output. So we don't need to spin
     # up two NixOS evaluations: render the once-compiled table
     # both ways and compare.

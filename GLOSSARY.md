@@ -20,12 +20,30 @@ A match section contributed by the zone's own declaration or an active
 override. Descendant contributions do not make a section own.
 
 **Variant**:
-One match-clause list derived from a zone's active sections. Each
-variant becomes one emitted rule.
+One match-clause list of a gate: the sections of the zone or of one of
+its descendants, ANDed together. Each variant becomes one emitted rule.
+
+**Gate**:
+The match that decides whether a packet enters a zone's rules: the
+zone's own membership or the membership of any descendant.
+
+**Interface anchor**:
+The interface match that a zone without one takes from its nearest
+ancestor that has one.
+
+**Transitive set**:
+A generated set holding a zone's interfaces or addresses together with
+those of all its descendants.
+
+**Own-only set**:
+A generated set holding only a zone's own interfaces or addresses, for a
+gate that the transitive sets cannot express.
 
 **Descendant membership**:
-The interfaces and addresses contributed by a zone's children and their
-descendants. These contributions widen the ancestor's membership.
+The interfaces, addresses and explicit match constraints contributed by
+a zone's children and their descendants. These contributions widen the
+ancestor's membership while keeping each descendant's own constraints
+paired.
 
 **Root zone**:
 A zone without a parent. The local zone is always a root.
