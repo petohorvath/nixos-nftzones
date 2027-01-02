@@ -334,7 +334,8 @@ let
           zones (those without a `parent`) and `localZone`. A
           root's match covers its descendants, so the wildcard
           covers them too, but rules that name a descendant run
-          first. Where `localZone` cannot match, such as the
+          first, except before a wildcard entry with a priority
+          below 100. Among droutes they run last and win. Where `localZone` cannot match, such as the
           `from` of a dnat at prerouting, the wildcard leaves it
           out. Traffic on an interface or address outside every
           zone is not covered.

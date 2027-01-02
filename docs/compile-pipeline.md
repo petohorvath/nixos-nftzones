@@ -28,7 +28,7 @@ and `children` hold sub-chain names. The direction-to-side mapping lives in
 The same string travels from Phase 2 (as an attrset key) through to Phase 3 (as the actual nftables chain name):
 
 - **`baseChainName`** = `"<hook>-at-<priority>"` (e.g. `"forward-at-filter"`). Computed by `internal.placement.baseChainNameOf`, with family-aware canonicalization of integer and symbol priorities. Used as the key in `dispatchTrees` _and_ as the base chain's name in the emitted nftables output.
-- **`subChainName`** — `"<baseChainName>__<from>-TO-<to>"`, `"<baseChainName>__<from>"` or `"<baseChainName>__<to>"` (e.g. `"forward-at-filter__lan-TO-wan"`). Computed by `internal.placement.subChainNameOf` from the base chain name and a cell's `from` / `to`. Used as the key in a dispatch tree's `subChains`, `roots` and `children` _and_ as the sub-chain's name in the emitted nftables output.
+- **`subChainName`** — `"<baseChainName>__<from>-TO-<to>"`, `"<baseChainName>__<from>"` or `"<baseChainName>__<to>"` (e.g. `"forward-at-filter__lan-TO-wan"`). Computed by `internal.placement.subChainNameOf` from the base chain name and a cell's `from` / `to`; `earlySubChainNameOf` appends `-EARLY` for an early sub-chain (§2.2). Used as the key in a dispatch tree's `subChains`, `roots` and `children` _and_ as the sub-chain's name in the emitted nftables output.
 
 ### Two framings of `(hook, priority)`
 
@@ -212,7 +212,7 @@ Overlap checks skip ancestor/descendant pairs, because that sharing is intention
 | `snatOffSrcnat`              | `snats.<entry>.chain`                             | A snat at a priority other than `srcnat`, where conntrack misses the translation.                                                                                                                                                                                                                                  |
 | `extraSectionInterfaceMatch` | `zones.<zone>.matchOverride.<side>.extra.<index>` | An interface `meta` match in the hook-agnostic `extra` section; it belongs in `interfaces`.                                                                                                                                                                                                                        |
 | `wildcardZoneMixed`          | `<group>.<entry>.<direction>`                     | A `from` / `to` list that names an explicit zone the wildcard beside it already covers: a root zone or the local zone.                                                                                                                                                                                             |
-| `crossAxisOverlap`           | `zones.<zone>`                                    | Two unrelated zones whose effective axes are strictly split, one interface-only and the other CIDR-only, so alphabetical jump order may shadow one. Multi-axis zones, ancestor/descendant pairs and empty grouping zones are not flagged.                                                                          |
+| `crossAxisOverlap`           | `zones.<zone>`                                    | Two unrelated zones whose effective axes are strictly split, one interface-only and the other CIDR-only, so jump order, which follows the names of their root zones, may shadow one. Multi-axis zones, ancestor/descendant pairs and empty grouping zones are not flagged.                                         |
 
 ## Phase 2: dispatch
 
@@ -259,12 +259,12 @@ Cells are grouped per base chain (`baseChainNameOf`), and each group becomes one
 - **`roots`** — the sub-chains the base chain jumps to, in jump order: those whose `from` is a root zone, plus those without a `from` (droutes).
 - **`children`** (per sub-chain) — the sub-chains its child-dispatch jumps target: for each child of the sub-chain's from-zone, in lexical order, the child's sub-chain for the same to-zone, if it exists.
 
-**Root order** ([ADR-0015](adr/0015-order-one-sources-jumps-along-the-destination-tree.md)). `groupRootsBySource` groups the roots by source, with the droute sub-chains as one group, in the name order of each group's first sub-chain. `orderSourceGroup` then orders one group by destination tree, in the name order of the root zones, and within a tree:
+**Root order** ([ADR-0015](adr/0015-order-one-sources-jumps-along-the-destination-tree.md)). `orderRoots` starts from name order, in which the jumps of one source stand together. It orders each source's jumps by destination tree, in the name order of the root zones, and within a tree:
 
 1. Early sub-chains, parents before children.
 2. The other sub-chains, children before parents, so a parent's rules are fallbacks.
 
-Droute sub-chains run parents before children instead, because they only set marks and the last write wins.
+Droute sub-chains run parents before children instead, because they only set marks and the last write wins. They trade places only among themselves, so a sub-chain that a `chain` override puts between them keeps its position.
 
 An **early sub-chain**, `<sub-chain>-EARLY`, exists only where a source has pre-child cells toward a parent destination and also a sub-chain toward one of its descendants. `splitSubChainTree` then moves the pre-child cells of that sub-chain and of all its from-side children into a second tree of the same shape. Cells move, so a packet never runs one entry from both trees; a tree keeps only the sub-chains that lead to cells. Pinned by the `parent-to-*` scenarios.
 

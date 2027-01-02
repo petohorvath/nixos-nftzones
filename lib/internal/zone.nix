@@ -562,10 +562,8 @@ let
         else
           null;
 
-      /*
-        Resolve one declared zone's gate. A zone without an interface
-        match anchors to its nearest strict ancestor that has one.
-      */
+      # Resolve one declared zone's gate. A zone without an interface
+      # match anchors to its nearest strict ancestor that has one.
       resolveZoneGate =
         {
           direction,

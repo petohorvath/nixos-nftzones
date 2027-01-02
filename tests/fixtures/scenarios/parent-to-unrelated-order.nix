@@ -1,6 +1,6 @@
 /*
   Jump order outside one destination tree — pins that ordering a
-  source's jumps along the destination hierarchy moves nothing else:
+  source's jumps along that tree moves nothing else:
   sources keep their name order, and so do unrelated destinations of one
   source.
 

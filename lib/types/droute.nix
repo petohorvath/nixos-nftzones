@@ -113,7 +113,11 @@ let
           type = droutePriority;
           default = "default";
           example = "first";
-          description = primitives.entryPriorityDescription;
+          description = primitives.entryPriorityDescription + ''
+            A droute toward a parent zone is the exception: it runs
+            before those toward its children at any priority, so the
+            child's mark wins.
+          '';
         };
 
         comment = lib.mkOption {

@@ -177,7 +177,7 @@ let
     };
 
   # Render every sub-chain of every dispatch tree, keyed by its full
-  # name (see `placement.subChainNameOf`).
+  # name (see `placement.subChainNameOf` and `earlySubChainNameOf`).
   mkSubChains =
     {
       dispatchTrees,

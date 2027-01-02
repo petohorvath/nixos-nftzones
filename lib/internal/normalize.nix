@@ -1359,7 +1359,7 @@ let
           ];
         in
         mkDiagnostic "crossAxisOverlap" [ "zones" (lib.min a b) ]
-          "may match the same packet as ${otherPath} across different axes (one is interface-bound, the other is CIDR-bound). If both appear in the same chain, dispatch order is alphabetical attribute-key order — the losing zone's rules are silently shadowed. Restructure both zones onto the same axis, or make one a child of the other if it's a refinement."
+          "may match the same packet as ${otherPath} across different axes (one is interface-bound, the other is CIDR-bound). If both appear in the same chain, dispatch order follows the names of their root zones — the losing zone's rules are silently shadowed. Restructure both zones onto the same axis, or make one a child of the other if it's a refinement."
       ) ctx.zoneMembership.crossAxisPairs;
     in
     {

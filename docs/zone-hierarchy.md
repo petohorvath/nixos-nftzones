@@ -57,9 +57,9 @@ Per-family CIDR sets are coalesced at compile time via `libnet.cidr.summarize`: 
 
 ### Destination order
 
-The base chain's jumps of one source follow the destination hierarchy, whatever the zone names ([ADR-0015](adr/0015-order-one-sources-jumps-along-the-destination-tree.md)). With `vpn → lan accept`, `vpn → nas drop` and a node `nas` in `lan`:
+The base chain's jumps of one source follow the destination tree, whatever the zone names ([ADR-0015](adr/0015-order-one-sources-jumps-along-the-destination-tree.md)). With `vpn → lan accept`, `vpn → nas drop` and a node `nas` in `lan`:
 
-```
+```text
 chain forward-at-filter {
   iifname @vpn_iifs oifname @lan_iifs ip daddr @nas_v4 jump forward-at-filter__vpn-TO-nas
   iifname @vpn_iifs oifname @lan_iifs jump forward-at-filter__vpn-TO-lan
@@ -70,7 +70,7 @@ A packet to `nas` is dropped; one to the rest of `lan` is accepted. If `vpn-TO-n
 
 An entry below priority 100 toward the parent still runs before the child's rules. With an extra `vpn → lan` entry at `priority = "first"` that drops telnet, that entry moves into an early sub-chain:
 
-```
+```text
 chain forward-at-filter {
   … jump forward-at-filter__vpn-TO-lan-EARLY   # drops telnet, for nas too
   … jump forward-at-filter__vpn-TO-nas
@@ -92,7 +92,8 @@ fallback). Default priority (500) lands in `postChildCells`
 naturally — rules attached to a parent zone become fallbacks for
 descendant traffic, which matches the user mental model of
 "specific child wins, parent is the catch-all." It works the same
-toward a parent destination and its children.
+toward a parent destination and its children, except for droutes, which
+always run parents first.
 
 ### Wildcard expansion
 
@@ -206,8 +207,8 @@ Per-packet:
     dispatchers, roots and children.
   - `splitSubChainTree` — moves early entries toward a parent
     destination into early sub-chains.
-  - `orderSourceGroup` — orders one source's root jumps along the
-    destination hierarchy.
+  - `orderRoots` — orders one source's root jumps along the
+    destination tree.
 - `lib/internal/emit.nix`:
   - `mkSubChain` — renders a sub-chain's slots around its
     child-dispatch jumps.

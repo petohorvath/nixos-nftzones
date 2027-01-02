@@ -1,6 +1,6 @@
 /*
   Wildcard-expansion scenario — `from = [ "all" ]` fans out across
-  every declared zone plus `localZone`. Validates the expanded
+  every root zone plus `localZone`. Validates the expanded
   cell stream renders to a multi-jump base chain that parses.
 */
 { nftypes, ... }:

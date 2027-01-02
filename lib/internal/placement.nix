@@ -28,7 +28,7 @@
     - `subChainNameOf`          — `baseChainName → { from?; to?;
                                   ... } → "<base>__<from>-TO-<to>"`
                                   / `"<base>__<from>"` /
-                                  `"<base>__<to>"`. The one
+                                  `"<base>__<to>"`. Base
                                   sub-chain naming function;
                                   accepts cell-shaped attrsets
                                   (extra fields ignored).

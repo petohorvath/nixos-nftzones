@@ -134,13 +134,15 @@ A jump inside a parent's sub-chain into a child's sub-chain.
 
 **Early sub-chain**:
 A sub-chain holding the pre-child cells toward a parent destination, for
-a source that also has rules toward one of its descendants. It runs
-before the descendants' sub-chains, and the parent's other cells after
-them.
+a source that also has rules toward one of its descendants.
 
 **Transparent dispatcher**:
 A sub-chain for an intermediate parent with no cells of its own, holding
 only child-dispatch jumps.
+
+**Destination tree**:
+A root zone and its descendants, seen as the destinations of one source.
+_Avoid_: Destination hierarchy
 
 **Dispatch tree**:
 For one base chain, its jumps to root-zone sub-chains and every

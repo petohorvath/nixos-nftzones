@@ -8,7 +8,7 @@ The to side does not get child-dispatch jumps of its own. Every root sub-chain k
 - Within one source, destination trees follow the name order of their root zones.
 - Within one tree, children come before their parents.
 - A parent destination's entries below priority 100 still run before its children's rules, as on the from side ([ADR-0008](0008-priority-cutoff-splits-slots.md)). Where a parent has such entries and the same source also has rules for one of its descendants, they move into an early sub-chain, `<sub-chain>-EARLY`, which the base chain jumps to before the tree's other sub-chains, parents first.
-- Sub-chains without a source (droutes) run parents first. Droutes only set marks, and the last write wins.
+- Sub-chains without a source (droutes) run parents first. Droutes only set marks, and the last write wins. A `chain` override can put other sub-chains between them; droutes trade places only among themselves, so those keep their position.
 
 Two rules complete the symmetry with the from side. `to = [ "all" ]` expands to root zones and the local zone ([ADR-0007](0007-from-wildcard-expands-to-roots.md)); with a cell for every zone, `vpn → all drop` would put a drop on `nas` that runs before `vpn → lan accept` and cut `nas` off. A zone without an interface match takes its nearest ancestor's on the to side too ([ADR-0014](0014-own-only-zone-sets-for-composite-gates.md)), wherever the hook can match the output interface.
 
@@ -24,6 +24,6 @@ This supersedes the flat to side of [ADR-0006](0006-hierarchical-from-side-dispa
 ## Consequences
 
 - Destination specificity wins over source specificity: with a node `laptop` under `vpn`, `vpn → nas` runs before `laptop → lan`, because one source tree's jumps are ordered by destination first. An early entry on `laptop → lan` still runs first.
-- A tree holds the place of its root zone, even when entries name only a descendant. `vpn → a-nas` under `lan` runs where `lan` sorts, so against an unrelated zone such as `dmz` whose membership overlaps, their order can change. From-side trees already work this way, and `crossAxisOverlap` warns about such overlaps.
+- A tree holds the place of its root zone, even when entries name only a descendant. `vpn → a-nas` under `lan` runs where `lan` sorts, so against an unrelated zone such as `dmz` whose membership overlaps, their order can change. From-side trees already work this way. `crossAxisOverlap` warns about such overlaps between declared zones, but not with the local zone.
 - Verdicts change for tables with rules toward both a parent and its child, in either direction.
 - Every cell still lives in exactly one sub-chain. `-EARLY` follows [ADR-0011](0011-uppercase-sub-chain-pair-separator.md): zone names contain no uppercase, so the name can't equal a zone pair's.

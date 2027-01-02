@@ -12,7 +12,8 @@ The cutoff replaced an earlier base-chain pre/post-dispatch split. That
 kept the existing priority symbols but changed where they land. Base
 chains now hold only boilerplate and jumps to root zones.
 
-The cutoff also holds between a parent destination and its children.
+The cutoff also holds between a parent destination and its children,
+except for droutes, which always run parents first.
 Where the two slots of a parent destination's sub-chain have to run
 before and after a child destination's sub-chain, the pre-child slot
 moves into a sub-chain of its own
